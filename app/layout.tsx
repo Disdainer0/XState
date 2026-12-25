@@ -1,0 +1,19 @@
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "XState — Find your focus",
+  description: "A quieter workspace for your next deep-focus session.",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <html lang="uk">
+      <body>{children}</body>
+    </html>
+  );
+}

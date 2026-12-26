@@ -88,6 +88,7 @@ export default function Workspace() {
   const [activeScene, setActiveScene] = useState(0);
   const [customBackground, setCustomBackground] = useState("");
   const [focusView, setFocusView] = useState(false);
+  const [focusSelectionView, setFocusSelectionView] = useState(false);
   const [ambientView, setAmbientView] = useState(false);
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerMode, setTimerMode] = useState<"focus" | "break">("focus");
@@ -171,6 +172,7 @@ export default function Workspace() {
 
   function startFocus() {
     setAmbientView(false);
+    setFocusSelectionView(false);
     setFocusView(true);
     setThemeMode("Focus");
     if (timerMode !== "focus" || secondsLeft === 0) {
@@ -246,8 +248,18 @@ export default function Workspace() {
     reader.readAsDataURL(file);
   }
 
+  function enterFocusSelection() {
+    setAmbientView(false);
+    setFocusView(false);
+    setFocusSelectionView(true);
+    setThemeMode("Focus");
+    setTimerMode("focus");
+    setSecondsLeft(focusMinutes * 60);
+  }
+
   function enterAmbientMode() {
     setAmbientView(true);
+    setFocusSelectionView(false);
     setFocusView(false);
     setThemeMode("Ambient");
     setTimerRunning(false);
@@ -301,23 +313,24 @@ export default function Workspace() {
     <main className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
       <div className="focus-backdrop" />
       <header className="focus-topbar">
-        <span />
+        <a className="workspace-name" href="#home" aria-label="XState home">XSTATE</a>
         <button className="quote-button" onClick={() => setQuoteIndex((index) => (index + 1) % quotes.length)} aria-label="Show another quote">“{quotes[quoteIndex]}”</button>
       </header>
 
       {ambientView && <div className="ambient-clock"><span>FOCUS</span><strong>{formatTimer(secondsLeft)}</strong><button onClick={startTimerMode} aria-label="Start ambient timer">{timerRunning ? <Pause size={15} /> : <Play size={15} />}</button></div>}
 
       <section className={`clock-center ${ambientView ? "clock-hidden" : ""}`}>
-        {!focusView && !ambientView && <div className="focus-prompt"><h1>What do you want to focus on?</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots"><i /><i /><i /><i /></span></div>}
-        <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : startFocus} aria-label={focusView ? "Pause or resume focus timer" : "Start focus session"}>
-          {formatTimer(secondsLeft)}
+        {focusSelectionView && !focusView && <div className="focus-prompt"><h1>What do you want to focus on?</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots"><i /><i /><i /><i /></span></div>}
+        {showGreeting && !focusSelectionView && !focusView && !ambientView && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
+        <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : focusSelectionView ? startFocus : () => { setSettingSection("Clock"); setPanel("settings"); }} aria-label={focusView ? "Pause or resume focus timer" : focusSelectionView ? "Start focus session" : "Open clock settings"}>
+          {focusSelectionView || focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}
         </button>
         {focusView && <div className="focus-clock-controls">
           <button className="clock-control" onClick={resetFocus} aria-label="Reset focus timer"><RotateCcw size={15} /></button>
           <button className="clock-control-main" onClick={startTimerMode}>{timerRunning ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}{timerRunning ? `PAUSE ${timerMode.toUpperCase()}` : `START ${timerMode.toUpperCase()}`}</button>
           <button className="clock-control" onClick={skipFocus} aria-label="End focus timer"><SkipForward size={15} /></button>
         </div>}
-        {!focusView && <button className="begin-focus" onClick={startFocus}><Play size={12} fill="currentColor" /> START FOCUS <span>{focusMinutes} MIN</span></button>}
+        {focusSelectionView && !focusView && <button className="begin-focus" onClick={startFocus}><Play size={12} fill="currentColor" /> START FOCUS <span>{focusMinutes} MIN</span></button>}
       </section>
 
       <div className="floating-dock dock-left" aria-label="Workspace panels">
@@ -328,8 +341,8 @@ export default function Workspace() {
 
       <div className="floating-dock dock-right" aria-label="Workspace controls">
         <button className={ambientView ? "dock-active" : ""} onClick={enterAmbientMode} aria-label="Ambient mode" title="Ambient"><Headphones size={16} /></button>
-        <button className={!focusView && !ambientView ? "dock-active" : ""} onClick={() => { setFocusView(false); setAmbientView(false); setThemeMode("Home"); setTimerRunning(false); setTimerMode("focus"); setSecondsLeft(focusMinutes * 60); }} aria-label="Home clock" title="Home"><Home size={16} /></button>
-        <button className={focusView ? "dock-active" : ""} onClick={() => { setAmbientView(false); setFocusView(true); setThemeMode("Focus"); setTimerRunning(true); }} aria-label="Focus timer" title="Focus"><Sun size={16} /></button>
+        <button className={!focusSelectionView && !focusView && !ambientView ? "dock-active" : ""} onClick={() => { setFocusView(false); setFocusSelectionView(false); setAmbientView(false); setThemeMode("Home"); setTimerRunning(false); setTimerMode("focus"); setSecondsLeft(focusMinutes * 60); }} aria-label="Home clock" title="Home"><Home size={16} /></button>
+        <button className={focusSelectionView || focusView ? "dock-active" : ""} onClick={enterFocusSelection} aria-label="Focus timer" title="Focus"><Sun size={16} /></button>
         <button className={panel === "settings" ? "dock-active" : ""} onClick={() => openPanel("settings")} aria-label="Settings" title="Settings"><Settings size={16} /></button>
         <button onClick={toggleFullscreen} aria-label="Toggle fullscreen" title="Fullscreen"><Maximize2 size={16} /></button>
       </div>
@@ -372,8 +385,8 @@ export default function Workspace() {
           <section className="settings-content">
             <div className="settings-heading"><span className="settings-kicker">WORKSPACE SETTINGS</span><h1>{settingSection}</h1><p>{settingSection === "Themes" ? "Choose a background for your space." : `Adjust your ${settingSection.toLowerCase()} experience.`}</p></div>
             {settingSection === "Themes" && <div className="settings-theme-content">
-              <div className="theme-mode-switch">{["Home", "Focus", "Ambient"].map((name) => <button key={name} className={themeMode === name ? "theme-mode-active" : ""} onClick={() => { setThemeMode(name); if (name === "Focus") startFocus(); if (name === "Home") { setFocusView(false); setTimerRunning(false); } if (name === "Ambient") setPanel("music"); }}>{name}{themeMode === name && <i />}</button>)}</div>
-              <div className="theme-preview" style={{ backgroundImage: cssBackground(background) }}><span>{focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}</span><small>{currentScene.name}</small></div>
+              <div className="theme-mode-switch">{["Home", "Focus", "Ambient"].map((name) => <button key={name} className={themeMode === name ? "theme-mode-active" : ""} onClick={() => { setThemeMode(name); if (name === "Focus") enterFocusSelection(); if (name === "Home") { setFocusView(false); setFocusSelectionView(false); setAmbientView(false); setTimerRunning(false); } if (name === "Ambient") enterAmbientMode(); }}>{name}{themeMode === name && <i />}</button>)}</div>
+              <div className="theme-preview" style={{ backgroundImage: cssBackground(background) }}><span>{focusSelectionView || focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}</span><small>{currentScene.name}</small></div>
               <div className="custom-background"><span>CUSTOM BACKGROUND</span><label><Upload size={14} /> UPLOAD IMAGE<input type="file" accept="image/*" onChange={(event) => uploadBackground(event.target.files?.[0])} /></label></div>
               <div className="theme-library"><div className="theme-library-title"><h2>Background library</h2><button onClick={() => setSceneCategory("All")}>VIEW ALL <ChevronRight size={13} /></button></div>
                 <div className="theme-categories">{["All", "Abstract", "Pixel", "Gradients", "Scenic", "Nature", "Urban"].map((category) => <button key={category} className={sceneCategory === category ? "category-active" : ""} onClick={() => setSceneCategory(category)}>{category}</button>)}</div>

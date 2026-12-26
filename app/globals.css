@@ -393,6 +393,7 @@ button.square-check { cursor: pointer; }
 .theme-library-title, .theme-categories, .settings-form, .stats-overview,
 .quote-settings, .empty-setting { filter: grayscale(1); }
 
+.workspace-name { color: #f7f7f7; text-decoration: none; font-family: "Bank Gothic", var(--mono); font-size: 17px; font-weight: 700; letter-spacing: 1.8px; }
 @keyframes sound-bar { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
 .focus-prompt { display: flex; flex-direction: column; align-items: center; }
 .focus-prompt h1 { margin: 0 0 20px; font-size: clamp(15px, 1.25vw, 19px); font-weight: 700; }
@@ -440,6 +441,7 @@ button.square-check { cursor: pointer; }
 
 @media (max-width: 430px) {
   .focus-topbar { padding: 17px 14px; }
+  .workspace-name { font-size: 14px; }
   .quote-button { max-width: 155px; font-size: 7px; }
   .floating-dock button { width: 30px; height: 32px; }
   .dock-left { left: 9px; }

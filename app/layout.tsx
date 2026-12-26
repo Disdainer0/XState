@@ -16,7 +16,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="uk">
-      <body>{children}</body>
+      <body className="app-shell">{children}</body>
     </html>
   );
 }

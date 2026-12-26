@@ -1,6 +1,6 @@
 "use client";
 
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   BarChart3, Check, ChevronRight, Cloud, HelpCircle, Home, Headphones,
   Image, List, Maximize2, Music2, Pause, PenLine, Play,
@@ -125,6 +125,8 @@ export default function Workspace() {
   const [focusMinutes, setFocusMinutes] = useState(30);
   const [breakMinutes, setBreakMinutes] = useState(5);
   const [secondsLeft, setSecondsLeft] = useState(30 * 60);
+  const [ambientSecondsLeft, setAmbientSecondsLeft] = useState(30 * 60);
+  const [ambientTimerRunning, setAmbientTimerRunning] = useState(false);
   const [clock, setClock] = useState<Date | null>(null);
   const [use24Hour, setUse24Hour] = useState(true);
   const [showGreeting, setShowGreeting] = useState(true);
@@ -135,6 +137,8 @@ export default function Workspace() {
   const [noteText, setNoteText] = useState("");
   const [localTrack, setLocalTrack] = useState("");
   const [shareMessage, setShareMessage] = useState("");
+  const [backgroundError, setBackgroundError] = useState("");
+  const workspaceRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const gainRef = useRef<GainNode | null>(null);
@@ -149,6 +153,40 @@ export default function Workspace() {
   const background = customBackground || sceneUrl(currentScene.image);
 
   useEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace || !window.matchMedia("(pointer: fine) and (prefers-reduced-motion: no-preference)").matches) return;
+
+    let frame = 0;
+    let pointerX = 0;
+    let pointerY = 0;
+
+    const applyParallax = () => {
+      frame = 0;
+      workspace.style.setProperty("--parallax-x", `${pointerX}px`);
+      workspace.style.setProperty("--parallax-y", `${pointerY}px`);
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      const bounds = workspace.getBoundingClientRect();
+      pointerX = ((event.clientX - bounds.left) / bounds.width - 0.5) * 12;
+      pointerY = ((event.clientY - bounds.top) / bounds.height - 0.5) * 12;
+      if (!frame) frame = window.requestAnimationFrame(applyParallax);
+    };
+    const resetParallax = () => {
+      pointerX = 0;
+      pointerY = 0;
+      if (!frame) frame = window.requestAnimationFrame(applyParallax);
+    };
+
+    workspace.addEventListener("pointermove", handlePointerMove, { passive: true });
+    workspace.addEventListener("pointerleave", resetParallax);
+    return () => {
+      workspace.removeEventListener("pointermove", handlePointerMove);
+      workspace.removeEventListener("pointerleave", resetParallax);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  useEffect(() => {
     const tick = () => setClock(new Date());
     tick();
     const id = window.setInterval(tick, 1000);
@@ -159,8 +197,10 @@ export default function Workspace() {
     const savedName = localStorage.getItem("xstate-name");
     const savedNote = localStorage.getItem("xstate-note");
     const savedScene = Number(localStorage.getItem("xstate-scene"));
+    const savedBackground = localStorage.getItem("xstate-custom-background");
     const saved24Hour = localStorage.getItem("xstate-clock-24h");
     if (savedName) setGreetingName(savedName);
+    if (savedBackground) setCustomBackground(savedBackground);
     if (savedNote) {
       setNote(savedNote);
       setNoteText(new DOMParser().parseFromString(savedNote, "text/html").body.textContent ?? "");
@@ -174,6 +214,16 @@ export default function Workspace() {
     const id = window.setInterval(() => setSecondsLeft((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearInterval(id);
   }, [timerRunning]);
+
+  useEffect(() => {
+    if (!ambientView || !ambientTimerRunning) return;
+    const id = window.setInterval(() => setAmbientSecondsLeft((value) => Math.max(0, value - 1)), 1000);
+    return () => window.clearInterval(id);
+  }, [ambientView, ambientTimerRunning]);
+
+  useEffect(() => {
+    if (ambientSecondsLeft === 0) setAmbientTimerRunning(false);
+  }, [ambientSecondsLeft]);
 
   useEffect(() => {
     if (!timerRunning || secondsLeft !== 0) return;
@@ -201,6 +251,7 @@ export default function Workspace() {
 
   function startFocus() {
     setAmbientView(false);
+    setAmbientTimerRunning(false);
     setFocusSelectionView(true);
     setFocusView(true);
     setThemeMode("Focus");
@@ -266,18 +317,34 @@ export default function Workspace() {
   function selectScene(index: number) {
     setActiveScene(index);
     setCustomBackground("");
+    setBackgroundError("");
+    localStorage.removeItem("xstate-custom-background");
     localStorage.setItem("xstate-scene", String(index));
   }
 
   function uploadBackground(file?: File) {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => setCustomBackground(String(reader.result));
+    setBackgroundError("");
+    reader.addEventListener("error", () => setBackgroundError("Could not load this image."));
+    reader.addEventListener("load", () => {
+      if (typeof reader.result !== "string") {
+        setBackgroundError("Could not load this image.");
+        return;
+      }
+      setCustomBackground(reader.result);
+      try {
+        localStorage.setItem("xstate-custom-background", reader.result);
+      } catch {
+        setBackgroundError("Image applied, but could not be saved. Try a smaller image.");
+      }
+    });
     reader.readAsDataURL(file);
   }
 
   function enterFocusSelection() {
     setAmbientView(false);
+    setAmbientTimerRunning(false);
     setFocusView(false);
     setFocusSelectionView(true);
     setThemeMode("Focus");
@@ -287,10 +354,21 @@ export default function Workspace() {
 
   function enterAmbientMode() {
     setAmbientView(true);
+    setAmbientTimerRunning(false);
+    setAmbientSecondsLeft(focusMinutes * 60);
     setFocusSelectionView(false);
     setFocusView(false);
     setThemeMode("Ambient");
     setTimerRunning(false);
+  }
+
+  function toggleAmbientTimer() {
+    if (ambientTimerRunning) {
+      setAmbientTimerRunning(false);
+      return;
+    }
+    if (ambientSecondsLeft === 0) setAmbientSecondsLeft(focusMinutes * 60);
+    setAmbientTimerRunning(true);
   }
 
   function startTimerMode() {
@@ -338,33 +416,53 @@ export default function Workspace() {
   const visibleScenes = scenes.filter((scene) => sceneCategory === "All" || scene.category === sceneCategory);
 
   return (
-    <main className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
+    <MotionConfig reducedMotion="user">
+    <main ref={workspaceRef} className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
       <div className="focus-backdrop" />
       <header className="focus-topbar">
         <a className="workspace-name" href="#home" aria-label="XState home">XSTATE</a>
         <button className="quote-button" onClick={() => setQuoteIndex((index) => (index + 1) % quotes.length)} aria-label="Show another quote">“{quotes[quoteIndex]}”</button>
       </header>
 
-      {ambientView && <div className="ambient-clock"><span>FOCUS</span><strong>{formatTimer(secondsLeft)}</strong><button onClick={startTimerMode} aria-label="Start ambient timer">{timerRunning ? <Pause size={15} /> : <Play size={15} />}</button></div>}
+      {ambientView && <div className="ambient-clock"><span>FOCUS</span><strong>{formatTimer(ambientSecondsLeft)}</strong><button onClick={toggleAmbientTimer} aria-label={ambientTimerRunning ? "Pause ambient timer" : "Start ambient timer"}>{ambientTimerRunning ? <Pause size={15} /> : <Play size={15} />}</button></div>}
 
       <section className={`clock-center ${ambientView ? "clock-hidden" : ""}`}>
-        {focusSelectionView && <div className="focus-prompt"><h1>{focusView ? "Session progress" : "What do you want to focus on?"}</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={index < completedSessions % 4 ? "preset-dot-complete" : ""} />)}</span></div>}
-        {showGreeting && !focusSelectionView && !focusView && !ambientView && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
-        {!focusSelectionView && !focusView && !ambientView ? (
-          <div className="clock-readout clock-static" aria-label="Current time">
-            {clock ? formatClock(clock, use24Hour) : "--:--"}
-          </div>
-        ) : (
-          <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : startFocus} aria-label={focusView ? "Pause or resume focus timer" : "Start focus session"}>
-            {formatTimer(secondsLeft)}
-          </button>
-        )}
-        {focusView && <div className="focus-clock-controls">
-          <button className="clock-control" onClick={resetFocus} aria-label="Reset focus timer"><RotateCcw size={15} /></button>
-          <button className="clock-control-main" onClick={startTimerMode}>{timerRunning ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}{timerRunning ? `PAUSE ${timerMode.toUpperCase()}` : `START ${timerMode.toUpperCase()}`}</button>
-          <button className="clock-control" onClick={skipFocus} aria-label="End focus timer"><SkipForward size={15} /></button>
-        </div>}
-        {focusSelectionView && !focusView && <button className="begin-focus" onClick={startFocus}><Play size={12} fill="currentColor" /> START {timerMode.toUpperCase()} <span>{timerMode === "focus" ? focusMinutes : breakMinutes} MIN</span></button>}
+        <AnimatePresence mode="wait">
+          {!ambientView && <motion.div
+            key={focusView ? "focus" : focusSelectionView ? "selection" : "home"}
+            className="clock-content"
+            initial={{ opacity: 0, y: 16, filter: "blur(7px)" }}
+            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+            exit={{ opacity: 0, y: -12, filter: "blur(4px)" }}
+            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {focusSelectionView && <div className="focus-prompt"><h1>{focusView ? "Session progress" : "What do you want to focus on?"}</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={index < completedSessions % 4 ? "preset-dot-complete" : ""} />)}</span></div>}
+            {showGreeting && !focusSelectionView && !focusView && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
+            {!focusSelectionView && !focusView ? (
+              <div className="clock-readout clock-static" aria-label="Current time">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.span key={clock ? formatClock(clock, use24Hour) : "--:--"} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.24, ease: "easeOut" }}>
+                    {clock ? formatClock(clock, use24Hour) : "--:--"}
+                  </motion.span>
+                </AnimatePresence>
+              </div>
+            ) : (
+              <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : startFocus} aria-label={focusView ? "Pause or resume focus timer" : "Start focus session"}>
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.span key={formatTimer(secondsLeft)} initial={{ opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -7 }} transition={{ duration: 0.24, ease: "easeOut" }}>
+                    {formatTimer(secondsLeft)}
+                  </motion.span>
+                </AnimatePresence>
+              </button>
+            )}
+            {focusView && <div className="focus-clock-controls">
+              <button className="clock-control" onClick={resetFocus} aria-label="Reset focus timer"><RotateCcw size={15} /></button>
+              <button className="clock-control-main" onClick={startTimerMode}>{timerRunning ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}{timerRunning ? `PAUSE ${timerMode.toUpperCase()}` : `START ${timerMode.toUpperCase()}`}</button>
+              <button className="clock-control" onClick={skipFocus} aria-label="End focus timer"><SkipForward size={15} /></button>
+            </div>}
+            {focusSelectionView && !focusView && <button className="begin-focus" onClick={startFocus}><Play size={12} fill="currentColor" /> START {timerMode.toUpperCase()} <span>{timerMode === "focus" ? focusMinutes : breakMinutes} MIN</span></button>}
+          </motion.div>}
+        </AnimatePresence>
       </section>
 
       <div className="floating-dock dock-left" aria-label="Workspace panels">
@@ -375,7 +473,7 @@ export default function Workspace() {
 
       <div className="floating-dock dock-right" aria-label="Workspace controls">
         <button className={ambientView ? "dock-active" : ""} onClick={enterAmbientMode} aria-label="Ambient mode" title="Ambient"><Cloud size={16} /></button>
-        <button className={!focusSelectionView && !focusView && !ambientView ? "dock-active" : ""} onClick={() => { setFocusView(false); setFocusSelectionView(false); setAmbientView(false); setThemeMode("Home"); setTimerRunning(false); setTimerMode("focus"); setSecondsLeft(focusMinutes * 60); }} aria-label="Home clock" title="Home"><Home size={16} /></button>
+        <button className={!focusSelectionView && !focusView && !ambientView ? "dock-active" : ""} onClick={() => { setFocusView(false); setFocusSelectionView(false); setAmbientView(false); setAmbientTimerRunning(false); setThemeMode("Home"); setTimerRunning(false); setTimerMode("focus"); setSecondsLeft(focusMinutes * 60); }} aria-label="Home clock" title="Home"><Home size={16} /></button>
         <button className={focusSelectionView || focusView ? "dock-active" : ""} onClick={enterFocusSelection} aria-label="Focus timer" title="Focus"><Sun size={16} /></button>
         <button className={panel === "settings" ? "dock-active" : ""} onClick={() => openPanel("settings")} aria-label="Settings" title="Settings"><Settings size={16} /></button>
         <button onClick={toggleFullscreen} aria-label="Toggle fullscreen" title="Fullscreen"><Maximize2 size={16} /></button>
@@ -419,9 +517,10 @@ export default function Workspace() {
           <section className="settings-content">
             <div className="settings-heading"><span className="settings-kicker">WORKSPACE SETTINGS</span><h1>{settingSection}</h1><p>{settingSection === "Themes" ? "Choose a background for your space." : `Adjust your ${settingSection.toLowerCase()} experience.`}</p></div>
             {settingSection === "Themes" && <div className="settings-theme-content">
-              <div className="theme-mode-switch">{["Home", "Focus", "Ambient"].map((name) => <button key={name} className={themeMode === name ? "theme-mode-active" : ""} onClick={() => { setThemeMode(name); if (name === "Focus") enterFocusSelection(); if (name === "Home") { setFocusView(false); setFocusSelectionView(false); setAmbientView(false); setTimerRunning(false); } if (name === "Ambient") enterAmbientMode(); }}>{name}{themeMode === name && <i />}</button>)}</div>
+              <div className="theme-mode-switch">{["Home", "Focus", "Ambient"].map((name) => <button key={name} className={themeMode === name ? "theme-mode-active" : ""} onClick={() => { setThemeMode(name); if (name === "Focus") enterFocusSelection(); if (name === "Home") { setFocusView(false); setFocusSelectionView(false); setAmbientView(false); setAmbientTimerRunning(false); setTimerRunning(false); } if (name === "Ambient") enterAmbientMode(); }}>{name}{themeMode === name && <i />}</button>)}</div>
               <div className="theme-preview" style={{ backgroundImage: cssBackground(background) }}><span>{focusSelectionView || focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}</span><small>{currentScene.name}</small></div>
               <div className="custom-background"><span>CUSTOM BACKGROUND</span><label><Upload size={14} /> UPLOAD IMAGE<input type="file" accept="image/*" onChange={(event) => uploadBackground(event.target.files?.[0])} /></label></div>
+              {backgroundError && <p className="wallpaper-error" role="status">{backgroundError}</p>}
               <div className="theme-library"><div className="theme-library-title"><h2>Background library</h2><button onClick={() => setSceneCategory("All")}>VIEW ALL <ChevronRight size={13} /></button></div>
                 <div className="theme-categories">{["All", "Abstract", "Pixel", "Gradients", "Dark Fantasy", "Scenic", "Nature", "Urban", "Custom"].map((category) => <button key={category} className={sceneCategory === category ? "category-active" : ""} onClick={() => setSceneCategory(category)}>{category}</button>)}</div>
                 <div className="theme-grid">{visibleScenes.map((scene) => { const index = scenes.indexOf(scene); return <button key={scene.name} className={`theme-tile ${activeScene === index && !customBackground ? "theme-tile-active" : ""}`} onClick={() => selectScene(index)}><span className="theme-tile-image" style={{ backgroundImage: cssBackground(sceneUrl(scene.image)) || "linear-gradient(145deg,#181818,#050505)" }} />{activeScene === index && !customBackground && <Check size={14} />}<strong>{scene.name}</strong></button>; })}</div>
@@ -444,5 +543,6 @@ export default function Workspace() {
       </AnimatePresence>
       {panel && <button className="panel-scrim" aria-label="Close panel" onClick={() => setPanel(null)} />}
     </main>
+    </MotionConfig>
   );
 }

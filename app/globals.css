@@ -232,11 +232,13 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .focus-app::before { position: absolute; z-index: -2; inset: 0; content: ""; background: var(--workspace-image) center / cover no-repeat; transform: scale(1.01); transition: background-image .35s ease; }
 .focus-backdrop { position: absolute; z-index: -1; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.58), rgba(0,0,0,.34) 40%, rgba(0,0,0,.68)); }
 .focus-topbar { position: absolute; z-index: 3; top: 0; right: 0; left: 0; display: flex; min-height: 88px; align-items: flex-start; justify-content: space-between; padding: 26px 2.5vw; }
-.quote-button { max-width: 300px; padding: 0; border: 0; background: transparent; color: rgba(255,255,255,.88); cursor: pointer; font-family: var(--ui); font-size: 10px; line-height: 1.7; text-align: right; }
+.quote-button { max-width: 470px; padding: 0; border: 0; background: transparent; color: rgba(255,255,255,.92); cursor: pointer; font-family: var(--ui); font-size: clamp(13px, 1.15vw, 17px); line-height: 1.55; text-align: right; }
 .clock-center { position: absolute; top: 50%; left: 50%; display: flex; width: min(720px, 90vw); flex-direction: column; align-items: center; transform: translate(-50%,-50%); text-align: center; }
 .clock-greeting { margin: 0 0 0; color: rgba(255,255,255,.92); font-family: var(--ui); font-size: clamp(13px, 1.5vw, 19px); line-height: 1.8; }
 .clock-readout { padding: 0; border: 0; background: transparent; color: #fff; cursor: pointer; font-family: var(--ui); font-size: clamp(70px, 9.2vw, 124px); font-weight: 700; letter-spacing: 0; line-height: 1.05; font-variant-numeric: tabular-nums; text-shadow: 0 8px 40px rgba(0,0,0,.2); }
 .clock-readout:hover { color: rgba(255,255,255,.92); }
+.clock-static { cursor: default; }
+.clock-static:hover { color: #fff; }
 .clock-is-focus { font-size: clamp(62px, 8.5vw, 112px); }
 .begin-focus { display: inline-flex; align-items: center; gap: 8px; margin-top: 23px; padding: 9px 12px; border: 1px solid rgba(255,255,255,.26); border-radius: 4px; background: rgba(0,0,0,.22); color: rgba(255,255,255,.78); cursor: pointer; font-size: 8px; letter-spacing: .7px; opacity: .75; transition: opacity .2s, background .2s; }
 .clock-center:hover .begin-focus, .begin-focus:focus-visible { opacity: 1; }
@@ -393,7 +395,7 @@ button.square-check { cursor: pointer; }
 .theme-library-title, .theme-categories, .settings-form, .stats-overview,
 .quote-settings, .empty-setting { filter: grayscale(1); }
 
-.workspace-name { color: #f7f7f7; text-decoration: none; font-family: "Bank Gothic", var(--mono); font-size: 17px; font-weight: 700; letter-spacing: 1.8px; }
+.workspace-name { color: #f7f7f7; text-decoration: none; font-family: "Bank Gothic", var(--mono); font-size: clamp(24px, 2vw, 34px); font-weight: 700; letter-spacing: 2.5px; }
 @keyframes sound-bar { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
 .focus-prompt { display: flex; flex-direction: column; align-items: center; }
 .focus-prompt h1 { margin: 0 0 20px; font-size: clamp(15px, 1.25vw, 19px); font-weight: 700; }
@@ -412,7 +414,7 @@ button.square-check { cursor: pointer; }
 
 @media (max-width: 760px) {
   .focus-topbar { min-height: 70px; padding: 20px 18px; }
-  .quote-button { max-width: 190px; font-size: 8px; }
+  .quote-button { max-width: 210px; font-size: 11px; }
   .clock-center { width: calc(100vw - 32px); }
   .clock-readout { font-size: clamp(62px, 17vw, 100px); }
   .clock-is-focus { font-size: clamp(56px, 15vw, 88px); }
@@ -441,7 +443,7 @@ button.square-check { cursor: pointer; }
 
 @media (max-width: 430px) {
   .focus-topbar { padding: 17px 14px; }
-  .workspace-name { font-size: 14px; }
+  .workspace-name { font-size: 21px; }
   .quote-button { max-width: 155px; font-size: 7px; }
   .floating-dock button { width: 30px; height: 32px; }
   .dock-left { left: 9px; }

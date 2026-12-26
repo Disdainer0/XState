@@ -27,6 +27,32 @@ const scenes = [
   { name: "Desert dusk", category: "Scenic", image: "photo-1509316785289-025f5b846b35" },
   { name: "Misty shoreline", category: "Scenic", image: "photo-1501785888041-af3ef285b470" },
   { name: "City at night", category: "Urban", image: "photo-1519608487953-e999c86e7455" },
+  { name: "Aurora black", category: "Gradients", image: "linear-gradient(125deg,#05070b 0%,#102f35 28%,#5d8d83 43%,#b6d1bf 55%,#20263f 72%,#090a10 100%)" },
+  { name: "Rose eclipse", category: "Gradients", image: "radial-gradient(circle at 72% 28%,#f0d1b5 0 4%,#bd7181 18%,#5b2e57 38%,#17152b 58%,#08090d 100%)" },
+  { name: "Electric tide", category: "Gradients", image: "linear-gradient(145deg,#090b14 0%,#183b66 28%,#47b4bd 48%,#b6e8c8 58%,#263063 78%,#09090f 100%)" },
+  { name: "Soft neon", category: "Gradients", image: "radial-gradient(circle at 26% 68%,#ef6fa4 0 8%,#8e64c7 28%,#5bc9d5 48%,#d3ddbd 64%,#171725 100%)" },
+  { name: "Molten glass", category: "Gradients", image: "linear-gradient(135deg,#090909 0 14%,#49271e 28%,#c36d45 48%,#edb46f 58%,#3d2436 78%,#0b0b11 100%)" },
+  { name: "Frozen mint", category: "Gradients", image: "linear-gradient(150deg,#d8ece5 0 7%,#86bdb2 24%,#3f6571 46%,#192b3a 68%,#090c12 100%)" },
+  { name: "Midnight bloom", category: "Gradients", image: "radial-gradient(ellipse at 72% 72%,#d8b07b 0 3%,#9a5d73 21%,#3b315d 43%,#14162b 68%,#07080c 100%)" },
+  { name: "Green aurora", category: "Gradients", image: "linear-gradient(118deg,#070b09 0 24%,#173d2e 42%,#58a66e 57%,#c8d7a7 66%,#1d3340 82%,#080a0d 100%)" },
+  { name: "Blue fog", category: "Gradients", image: "linear-gradient(160deg,#0a1020 0 20%,#263f66 42%,#718aa8 58%,#c4cbd0 66%,#1a2638 82%,#08090d 100%)" },
+  { name: "Solar rain", category: "Gradients", image: "radial-gradient(circle at 25% 70%,#cfc6ff 0 6%,#7f8bd1 24%,#d4a7a0 42%,#6d9c9d 68%,#111522 100%)" },
+  { name: "Pixel aurora", category: "Pixel", image: "linear-gradient(180deg,#071019 0 22%,#123e49 22% 34%,#4e8d86 34% 42%,#b1d4b2 42% 48%,#263b58 48% 68%,#090d16 68% 100%)" },
+  { name: "Pixel village", category: "Pixel", image: "linear-gradient(135deg,#a4c1cf 0 22%,#d1b98d 22% 34%,#694a3a 34% 48%,#293e55 48% 58%,#6d7d57 58% 72%,#172634 72% 100%)" },
+  { name: "Pixel lighthouse", category: "Pixel", image: "linear-gradient(180deg,#b4cad0 0 28%,#6f96a8 28% 46%,#1d3b58 46% 58%,#b7b09a 58% 66%,#344450 66% 100%)" },
+  { name: "Pixel ruins", category: "Pixel", image: "linear-gradient(145deg,#7e8d75 0 16%,#3f5546 16% 32%,#a69b78 32% 44%,#4b4038 44% 58%,#202e2b 58% 76%,#0c1112 76% 100%)" },
+  { name: "Pixel canyon", category: "Pixel", image: "linear-gradient(150deg,#d2d0c1 0 18%,#a4755c 18% 32%,#704436 32% 48%,#b48b60 48% 58%,#3c3d38 58% 78%,#151818 78% 100%)" },
+  { name: "Pixel neon city", category: "Pixel", image: "linear-gradient(180deg,#080812 0 30%,#1b1b3a 30% 48%,#65376d 48% 52%,#cf697c 52% 57%,#15243a 57% 78%,#07080c 78% 100%)" },
+  { name: "Pixel snow temple", category: "Pixel", image: "linear-gradient(150deg,#dce4e7 0 18%,#91a9b7 18% 34%,#5f7888 34% 48%,#e2d4b5 48% 52%,#746a61 52% 66%,#26343e 66% 100%)" },
+  { name: "Pixel sunset", category: "Pixel", image: "linear-gradient(180deg,#74516d 0 20%,#c57d72 20% 38%,#e9bd91 38% 46%,#8a9a72 46% 58%,#3f5c57 58% 72%,#19262b 72% 100%)" },
+  { name: "Obsidian keep", category: "Dark Fantasy", image: "linear-gradient(150deg,#06070a 0 22%,#171321 22% 38%,#362638 38% 52%,#70555f 52% 58%,#17141d 58% 78%,#050608 78% 100%)" },
+  { name: "Blood moon", category: "Dark Fantasy", image: "radial-gradient(circle at 70% 24%,#cf6b57 0 5%,#5f2830 18%,#24162a 38%,#0c0d14 62%,#050507 100%)" },
+  { name: "Forsaken throne", category: "Dark Fantasy", image: "linear-gradient(145deg,#08080a 0 28%,#241517 28% 44%,#70413d 44% 53%,#b08b62 53% 57%,#24202a 57% 76%,#08090a 76% 100%)" },
+  { name: "Witchwood", category: "Dark Fantasy", image: "radial-gradient(ellipse at 35% 70%,#7b8062 0 5%,#3e5141 24%,#1a3028 48%,#0c1514 68%,#050708 100%)" },
+  { name: "Frozen citadel", category: "Dark Fantasy", image: "linear-gradient(150deg,#080b12 0 18%,#1d2b3e 34%,#68798a 50%,#bbc3c2 58%,#4b5362 72%,#08090d 100%)" },
+  { name: "Dragon crypt", category: "Dark Fantasy", image: "radial-gradient(circle at 68% 68%,#d17d47 0 4%,#753d32 20%,#32242a 40%,#12151a 66%,#050608 100%)" },
+  { name: "Void cathedral", category: "Dark Fantasy", image: "linear-gradient(160deg,#05050a 0 20%,#17122a 38%,#47305e 52%,#8a6e9d 58%,#21182e 72%,#06070a 100%)" },
+  { name: "Grim forest", category: "Dark Fantasy", image: "linear-gradient(145deg,#050707 0 20%,#102019 38%,#2e4937 52%,#7c7151 58%,#1c2a24 74%,#050706 100%)" },
 ];
 
 const musicChoices = [
@@ -322,9 +348,15 @@ export default function Workspace() {
       <section className={`clock-center ${ambientView ? "clock-hidden" : ""}`}>
         {focusSelectionView && !focusView && <div className="focus-prompt"><h1>What do you want to focus on?</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots"><i /><i /><i /><i /></span></div>}
         {showGreeting && !focusSelectionView && !focusView && !ambientView && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
-        <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : focusSelectionView ? startFocus : () => { setSettingSection("Clock"); setPanel("settings"); }} aria-label={focusView ? "Pause or resume focus timer" : focusSelectionView ? "Start focus session" : "Open clock settings"}>
-          {focusSelectionView || focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}
-        </button>
+        {!focusSelectionView && !focusView && !ambientView ? (
+          <div className="clock-readout clock-static" aria-label="Current time">
+            {clock ? formatClock(clock, use24Hour) : "--:--"}
+          </div>
+        ) : (
+          <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : startFocus} aria-label={focusView ? "Pause or resume focus timer" : "Start focus session"}>
+            {formatTimer(secondsLeft)}
+          </button>
+        )}
         {focusView && <div className="focus-clock-controls">
           <button className="clock-control" onClick={resetFocus} aria-label="Reset focus timer"><RotateCcw size={15} /></button>
           <button className="clock-control-main" onClick={startTimerMode}>{timerRunning ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}{timerRunning ? `PAUSE ${timerMode.toUpperCase()}` : `START ${timerMode.toUpperCase()}`}</button>
@@ -389,7 +421,7 @@ export default function Workspace() {
               <div className="theme-preview" style={{ backgroundImage: cssBackground(background) }}><span>{focusSelectionView || focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}</span><small>{currentScene.name}</small></div>
               <div className="custom-background"><span>CUSTOM BACKGROUND</span><label><Upload size={14} /> UPLOAD IMAGE<input type="file" accept="image/*" onChange={(event) => uploadBackground(event.target.files?.[0])} /></label></div>
               <div className="theme-library"><div className="theme-library-title"><h2>Background library</h2><button onClick={() => setSceneCategory("All")}>VIEW ALL <ChevronRight size={13} /></button></div>
-                <div className="theme-categories">{["All", "Abstract", "Pixel", "Gradients", "Scenic", "Nature", "Urban"].map((category) => <button key={category} className={sceneCategory === category ? "category-active" : ""} onClick={() => setSceneCategory(category)}>{category}</button>)}</div>
+                <div className="theme-categories">{["All", "Abstract", "Pixel", "Gradients", "Dark Fantasy", "Scenic", "Nature", "Urban"].map((category) => <button key={category} className={sceneCategory === category ? "category-active" : ""} onClick={() => setSceneCategory(category)}>{category}</button>)}</div>
                 <div className="theme-grid">{visibleScenes.map((scene) => { const index = scenes.indexOf(scene); return <button key={scene.name} className={`theme-tile ${activeScene === index && !customBackground ? "theme-tile-active" : ""}`} onClick={() => selectScene(index)}><span className="theme-tile-image" style={{ backgroundImage: cssBackground(sceneUrl(scene.image)) || "linear-gradient(145deg,#181818,#050505)" }} />{activeScene === index && !customBackground && <Check size={14} />}<strong>{scene.name}</strong></button>; })}</div>
               </div>
             </div>}

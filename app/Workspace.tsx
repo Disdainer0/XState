@@ -157,31 +157,54 @@ export default function Workspace() {
     if (!workspace || !window.matchMedia("(pointer: fine) and (prefers-reduced-motion: no-preference)").matches) return;
 
     let frame = 0;
-    let pointerX = 0;
-    let pointerY = 0;
+    let lastFrameTime = 0;
+    let currentX = 0;
+    let currentY = 0;
+    let targetX = 0;
+    let targetY = 0;
 
-    const applyParallax = () => {
-      frame = 0;
-      workspace.style.setProperty("--parallax-x", `${pointerX}px`);
-      workspace.style.setProperty("--parallax-y", `${pointerY}px`);
+    const applyParallax = (time: number) => {
+      const elapsed = lastFrameTime ? Math.min(time - lastFrameTime, 64) : 16;
+      const easing = 1 - Math.exp(-elapsed / 120);
+      lastFrameTime = time;
+      currentX += (targetX - currentX) * easing;
+      currentY += (targetY - currentY) * easing;
+
+      if (Math.abs(targetX - currentX) < 0.01) currentX = targetX;
+      if (Math.abs(targetY - currentY) < 0.01) currentY = targetY;
+      workspace.style.setProperty("--parallax-x", `${currentX}px`);
+      workspace.style.setProperty("--parallax-y", `${currentY}px`);
+
+      if (currentX !== targetX || currentY !== targetY) {
+        frame = window.requestAnimationFrame(applyParallax);
+      } else {
+        frame = 0;
+        lastFrameTime = 0;
+      }
+    };
+    const scheduleParallax = () => {
+      if (!frame) frame = window.requestAnimationFrame(applyParallax);
     };
     const handlePointerMove = (event: PointerEvent) => {
       const bounds = workspace.getBoundingClientRect();
-      pointerX = ((event.clientX - bounds.left) / bounds.width - 0.5) * 12;
-      pointerY = ((event.clientY - bounds.top) / bounds.height - 0.5) * 12;
-      if (!frame) frame = window.requestAnimationFrame(applyParallax);
+      if (!bounds.width || !bounds.height) return;
+      targetX = ((event.clientX - bounds.left) / bounds.width - 0.5) * 6;
+      targetY = ((event.clientY - bounds.top) / bounds.height - 0.5) * 6;
+      scheduleParallax();
     };
     const resetParallax = () => {
-      pointerX = 0;
-      pointerY = 0;
-      if (!frame) frame = window.requestAnimationFrame(applyParallax);
+      targetX = 0;
+      targetY = 0;
+      scheduleParallax();
     };
 
     workspace.addEventListener("pointermove", handlePointerMove, { passive: true });
     workspace.addEventListener("pointerleave", resetParallax);
+    window.addEventListener("resize", resetParallax);
     return () => {
       workspace.removeEventListener("pointermove", handlePointerMove);
       workspace.removeEventListener("pointerleave", resetParallax);
+      window.removeEventListener("resize", resetParallax);
       if (frame) window.cancelAnimationFrame(frame);
     };
   }, []);

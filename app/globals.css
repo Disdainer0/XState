@@ -232,9 +232,6 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .focus-app::before { position: absolute; z-index: -2; inset: 0; content: ""; background: var(--workspace-image) center / cover no-repeat; transform: scale(1.01); transition: background-image .35s ease; }
 .focus-backdrop { position: absolute; z-index: -1; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.58), rgba(0,0,0,.34) 40%, rgba(0,0,0,.68)); }
 .focus-topbar { position: absolute; z-index: 3; top: 0; right: 0; left: 0; display: flex; min-height: 88px; align-items: flex-start; justify-content: space-between; padding: 26px 2.5vw; }
-.focus-brand { display: inline-flex; align-items: center; gap: 8px; color: #fafafa; text-decoration: none; font-family: "Bank Gothic", var(--mono); font-size: 17px; line-height: 1; }
-.focus-brand-mark { display: grid; width: 22px; height: 22px; place-items: center; border: 1px solid rgba(255,255,255,.76); font-family: var(--mono); font-size: 10px; transform: rotate(-45deg); }
-.focus-brand-mark::first-letter { transform: rotate(45deg); }
 .quote-button { max-width: 300px; padding: 0; border: 0; background: transparent; color: rgba(255,255,255,.88); cursor: pointer; font-family: var(--ui); font-size: 10px; line-height: 1.7; text-align: right; }
 .clock-center { position: absolute; top: 50%; left: 50%; display: flex; width: min(720px, 90vw); flex-direction: column; align-items: center; transform: translate(-50%,-50%); text-align: center; }
 .clock-greeting { margin: 0 0 0; color: rgba(255,255,255,.92); font-family: var(--ui); font-size: clamp(13px, 1.5vw, 19px); line-height: 1.8; }
@@ -255,9 +252,6 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .floating-dock button:hover { transform: translateY(-2px); background: rgba(58,60,62,.86); color: #fff; }
 .floating-dock .dock-active { background: #f5f5f5; color: #121212; }
 .floating-dock .dock-active:hover { background: #fff; color: #050505; }
-.app-status { position: absolute; right: 2.5vw; bottom: 13px; left: 2.5vw; display: flex; justify-content: space-between; color: rgba(255,255,255,.32); font-family: var(--mono); font-size: 6px; letter-spacing: .6px; pointer-events: none; }
-.app-status span { display: inline-flex; align-items: center; gap: 7px; }
-.app-status i { width: 4px; height: 4px; border-radius: 50%; background: rgba(255,255,255,.75); }
 .panel-scrim { position: fixed; z-index: 4; inset: 0; border: 0; background: rgba(0,0,0,.16); cursor: default; }
 .floating-panel { position: fixed; z-index: 6; overflow: hidden; border: 1px solid #29303c; border-radius: 14px; background: #101722; box-shadow: 0 24px 80px rgba(0,0,0,.36); color: #f1f2f5; font-family: Arial, sans-serif; }
 .task-card { bottom: 78px; left: 2.5vw; width: min(500px, calc(100vw - 40px)); }
@@ -339,7 +333,6 @@ button.square-check { cursor: pointer; }
 .settings-nav > button:hover, .settings-nav > .settings-nav-active { background: #24272c; color: white; }
 .settings-nav > .settings-nav-active svg { color: white; }
 .settings-nav-bottom { display: flex; flex: 1; flex-direction: column; justify-content: end; gap: 5px; padding: 12px 7px 6px; color: #666d78; font-size: 7px; letter-spacing: .6px; }
-.brand-small { color: #bdc1c8; font-family: "Bank Gothic", var(--mono); font-size: 9px; }
 .settings-content { min-width: 0; overflow: auto; padding: 28px 30px 40px; }
 .settings-heading { margin-bottom: 20px; }
 .settings-kicker { color: #858c98; font-size: 8px; letter-spacing: 1.1px; }
@@ -401,20 +394,34 @@ button.square-check { cursor: pointer; }
 .quote-settings, .empty-setting { filter: grayscale(1); }
 
 @keyframes sound-bar { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
+.focus-prompt { display: flex; flex-direction: column; align-items: center; }
+.focus-prompt h1 { margin: 0 0 20px; font-size: clamp(15px, 1.25vw, 19px); font-weight: 700; }
+.focus-presets { display: flex; align-items: center; justify-content: center; gap: 18px; }
+.focus-presets button { padding: 0; border: 0; background: transparent; color: rgba(255,255,255,.58); cursor: pointer; font-size: 9px; }
+.focus-presets .preset-active { color: white; }
+.preset-dots { display: flex; gap: 5px; margin-top: 13px; }
+.preset-dots i { width: 5px; height: 5px; border-radius: 50%; background: rgba(255,255,255,.35); }
+.preset-dots i:first-child { background: white; }
+.clock-center:has(.preset-dots) .clock-readout { margin-top: 20px; }
+.clock-hidden { display: none; }
+.ambient-clock { position: fixed; z-index: 3; top: 76px; right: 5vw; display: flex; flex-direction: column; align-items: flex-end; color: white; }
+.ambient-clock span { font-size: 8px; letter-spacing: 1px; }
+.ambient-clock strong { margin: 4px 0 8px; font-family: var(--mono); font-size: 48px; line-height: 1; }
+.ambient-clock button { display: grid; width: 34px; height: 34px; place-items: center; border: 0; background: transparent; color: white; cursor: pointer; }
 
 @media (max-width: 760px) {
   .focus-topbar { min-height: 70px; padding: 20px 18px; }
-  .focus-brand { font-size: 14px; }
   .quote-button { max-width: 190px; font-size: 8px; }
   .clock-center { width: calc(100vw - 32px); }
   .clock-readout { font-size: clamp(62px, 17vw, 100px); }
   .clock-is-focus { font-size: clamp(56px, 15vw, 88px); }
+  .ambient-clock { top: 68px; right: 18px; }
+  .ambient-clock strong { font-size: 38px; }
   .floating-dock { bottom: calc(22px + env(safe-area-inset-bottom)); gap: 5px; }
   .dock-left { left: 14px; }
   .dock-right { right: 14px; }
   .floating-dock button { width: 33px; height: 33px; border-radius: 9px; }
-  .dock-right button:nth-child(1) { display: none; }
-  .app-status { display: none; }
+  .dock-right button:nth-child(1) { display: grid; }
   .task-card, .notes-card { bottom: calc(70px + env(safe-area-inset-bottom)); left: 12px; width: calc(100vw - 24px); }
   .music-card { width: calc(100vw - 24px); min-height: 0; max-height: min(78svh, 650px); overflow-y: auto; padding: 15px; }
   .music-tabs { gap: 1px; }

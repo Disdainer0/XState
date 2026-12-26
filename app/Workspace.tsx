@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  BarChart3, Check, ChevronRight, Cloud, HelpCircle, Home, Headphones,
+  BarChart3, Check, ChevronRight, HelpCircle, Home, Headphones,
   Image, List, Maximize2, Music2, Pause, PenLine, Play,
   Plus, Quote, RotateCcw, Settings, Share2, SkipForward, Sun, Timer, Trash2,
   Upload, UserCircle, Users, Volume2, VolumeX, X, Sparkles, PlayCircle,
@@ -13,6 +13,14 @@ import NoteEditor from "./NoteEditor";
 
 const scenes = [
   { name: "Minimalist black", category: "Abstract", image: "" },
+  { name: "Pixel cabin", category: "Pixel", image: "linear-gradient(150deg,#07152f 0%,#183f72 42%,#c99b63 43%,#7e4c32 62%,#10223d 63%,#06101f 100%)" },
+  { name: "Pixel forest", category: "Pixel", image: "linear-gradient(135deg,#09121f 0 18%,#182e26 18% 35%,#4f7558 35% 45%,#b0a46e 45% 50%,#183128 50% 100%)" },
+  { name: "Pixel coast", category: "Pixel", image: "linear-gradient(180deg,#8abdd8 0 28%,#5d91b8 28% 42%,#f4c98c 42% 48%,#b87751 48% 58%,#1e3f67 58% 100%)" },
+  { name: "Pixel dusk", category: "Pixel", image: "linear-gradient(155deg,#17152d 0 32%,#5d3d75 32% 48%,#c56863 48% 58%,#1c2c49 58% 100%)" },
+  { name: "Blue hour", category: "Gradients", image: "radial-gradient(circle at 72% 25%,#a9c2ca 0 8%,#5b7d93 25%,#17263d 58%,#070b12 100%)" },
+  { name: "Copper fog", category: "Gradients", image: "linear-gradient(130deg,#141414 0 18%,#8d765f 42%,#d2b48c 58%,#1d1d1e 100%)" },
+  { name: "Silver tide", category: "Gradients", image: "linear-gradient(145deg,#ecf0ed 0 8%,#8fa0a2 30%,#263640 58%,#090c0f 100%)" },
+  { name: "Ember", category: "Gradients", image: "radial-gradient(circle at 78% 30%,#e5a26e 0 5%,#9d4f3d 24%,#3d2428 48%,#09090a 100%)" },
   { name: "Quiet alpine", category: "Nature", image: "photo-1470770841072-f978cf4d019e" },
   { name: "Forest after rain", category: "Nature", image: "photo-1441974231531-c6227db76b6e" },
   { name: "Open water", category: "Scenic", image: "photo-1518837695005-2083093ee35b" },
@@ -45,7 +53,17 @@ const settingSections = [
 
 type PanelName = "tasks" | "music" | "notes" | "settings" | null;
 type SettingName = (typeof settingSections)[number]["name"];
-const sceneUrl = (image: string) => image ? `https://images.unsplash.com/${image}?auto=format&fit=crop&w=1800&q=85` : "";
+const sceneUrl = (image: string) => {
+  if (!image) return "";
+  if (image.startsWith("linear-gradient") || image.startsWith("radial-gradient") || image.startsWith("conic-gradient")) return image;
+  return `https://images.unsplash.com/${image}?auto=format&fit=crop&w=1800&q=85`;
+};
+
+const cssBackground = (value: string) => {
+  if (!value) return "none";
+  if (value.startsWith("linear-gradient") || value.startsWith("radial-gradient") || value.startsWith("conic-gradient")) return value;
+  return `url("${value}")`;
+};
 const quotes = [
   "Small steps still move you forward.",
   "Begin where you are. Use what you have.",
@@ -70,12 +88,13 @@ export default function Workspace() {
   const [activeScene, setActiveScene] = useState(0);
   const [customBackground, setCustomBackground] = useState("");
   const [focusView, setFocusView] = useState(false);
+  const [ambientView, setAmbientView] = useState(false);
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerMode, setTimerMode] = useState<"focus" | "break">("focus");
   const [themeMode, setThemeMode] = useState("Home");
-  const [focusMinutes, setFocusMinutes] = useState(25);
+  const [focusMinutes, setFocusMinutes] = useState(30);
   const [breakMinutes, setBreakMinutes] = useState(5);
-  const [secondsLeft, setSecondsLeft] = useState(25 * 60);
+  const [secondsLeft, setSecondsLeft] = useState(30 * 60);
   const [clock, setClock] = useState<Date | null>(null);
   const [use24Hour, setUse24Hour] = useState(true);
   const [showGreeting, setShowGreeting] = useState(true);
@@ -151,6 +170,7 @@ export default function Workspace() {
   }
 
   function startFocus() {
+    setAmbientView(false);
     setFocusView(true);
     setThemeMode("Focus");
     if (timerMode !== "focus" || secondsLeft === 0) {
@@ -167,6 +187,7 @@ export default function Workspace() {
 
   function skipFocus() {
     setTimerRunning(false);
+    setAmbientView(false);
     const nextMode = timerMode === "focus" ? "break" : "focus";
     setTimerMode(nextMode);
     setSecondsLeft((nextMode === "focus" ? focusMinutes : breakMinutes) * 60);
@@ -225,6 +246,13 @@ export default function Workspace() {
     reader.readAsDataURL(file);
   }
 
+  function enterAmbientMode() {
+    setAmbientView(true);
+    setFocusView(false);
+    setThemeMode("Ambient");
+    setTimerRunning(false);
+  }
+
   function startTimerMode() {
     if (timerRunning) {
       setTimerRunning(false);
@@ -270,17 +298,19 @@ export default function Workspace() {
   const visibleScenes = scenes.filter((scene) => sceneCategory === "All" || scene.category === sceneCategory);
 
   return (
-    <main className="focus-app" style={{ "--workspace-image": background ? `url("${background}")` : "none" } as React.CSSProperties}>
+    <main className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
       <div className="focus-backdrop" />
       <header className="focus-topbar">
-        <a className="focus-brand" href="#home" aria-label="XState home"><span className="focus-brand-mark">X</span><span>XSTATE</span></a>
+        <span />
         <button className="quote-button" onClick={() => setQuoteIndex((index) => (index + 1) % quotes.length)} aria-label="Show another quote">“{quotes[quoteIndex]}”</button>
       </header>
 
-      <section className="clock-center">
-        {showGreeting && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
+      {ambientView && <div className="ambient-clock"><span>FOCUS</span><strong>{formatTimer(secondsLeft)}</strong><button onClick={startTimerMode} aria-label="Start ambient timer">{timerRunning ? <Pause size={15} /> : <Play size={15} />}</button></div>}
+
+      <section className={`clock-center ${ambientView ? "clock-hidden" : ""}`}>
+        {!focusView && !ambientView && <div className="focus-prompt"><h1>What do you want to focus on?</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots"><i /><i /><i /><i /></span></div>}
         <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : startFocus} aria-label={focusView ? "Pause or resume focus timer" : "Start focus session"}>
-          {focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}
+          {formatTimer(secondsLeft)}
         </button>
         {focusView && <div className="focus-clock-controls">
           <button className="clock-control" onClick={resetFocus} aria-label="Reset focus timer"><RotateCcw size={15} /></button>
@@ -297,9 +327,9 @@ export default function Workspace() {
       </div>
 
       <div className="floating-dock dock-right" aria-label="Workspace controls">
-        <button onClick={() => { setSettingSection("Themes"); setPanel("settings"); }} aria-label="Backgrounds" title="Backgrounds"><Cloud size={16} /></button>
-        <button className={!focusView ? "dock-active" : ""} onClick={() => { setFocusView(false); setThemeMode("Home"); setTimerRunning(false); }} aria-label="Home clock" title="Home"><Home size={16} /></button>
-        <button className={focusView ? "dock-active" : ""} onClick={startTimerMode} aria-label="Focus timer" title="Focus"><Sun size={16} /></button>
+        <button className={ambientView ? "dock-active" : ""} onClick={enterAmbientMode} aria-label="Ambient mode" title="Ambient"><Headphones size={16} /></button>
+        <button className={!focusView && !ambientView ? "dock-active" : ""} onClick={() => { setFocusView(false); setAmbientView(false); setThemeMode("Home"); setTimerRunning(false); setTimerMode("focus"); setSecondsLeft(focusMinutes * 60); }} aria-label="Home clock" title="Home"><Home size={16} /></button>
+        <button className={focusView ? "dock-active" : ""} onClick={() => { setAmbientView(false); setFocusView(true); setThemeMode("Focus"); setTimerRunning(true); }} aria-label="Focus timer" title="Focus"><Sun size={16} /></button>
         <button className={panel === "settings" ? "dock-active" : ""} onClick={() => openPanel("settings")} aria-label="Settings" title="Settings"><Settings size={16} /></button>
         <button onClick={toggleFullscreen} aria-label="Toggle fullscreen" title="Fullscreen"><Maximize2 size={16} /></button>
       </div>
@@ -337,17 +367,17 @@ export default function Workspace() {
           <button className="settings-close" onClick={() => setPanel(null)} aria-label="Close settings"><X size={20} /></button>
           <nav className="settings-nav" aria-label="Settings sections"><div className="settings-nav-spacer" />
             {settingSections.map(({ name, icon: Icon }) => <button className={settingSection === name ? "settings-nav-active" : ""} key={name} onClick={() => setSettingSection(name)}><Icon size={15} /><span>{name}</span></button>)}
-            <div className="settings-nav-bottom"><span className="brand-small">XSTATE / 01</span><span>MAKE SPACE TO FOCUS</span></div>
+
           </nav>
           <section className="settings-content">
             <div className="settings-heading"><span className="settings-kicker">WORKSPACE SETTINGS</span><h1>{settingSection}</h1><p>{settingSection === "Themes" ? "Choose a background for your space." : `Adjust your ${settingSection.toLowerCase()} experience.`}</p></div>
             {settingSection === "Themes" && <div className="settings-theme-content">
               <div className="theme-mode-switch">{["Home", "Focus", "Ambient"].map((name) => <button key={name} className={themeMode === name ? "theme-mode-active" : ""} onClick={() => { setThemeMode(name); if (name === "Focus") startFocus(); if (name === "Home") { setFocusView(false); setTimerRunning(false); } if (name === "Ambient") setPanel("music"); }}>{name}{themeMode === name && <i />}</button>)}</div>
-              <div className="theme-preview" style={{ backgroundImage: background ? `linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.2)),url("${background}")` : "none" }}><span>{focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}</span><small>{currentScene.name}</small></div>
+              <div className="theme-preview" style={{ backgroundImage: cssBackground(background) }}><span>{focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}</span><small>{currentScene.name}</small></div>
               <div className="custom-background"><span>CUSTOM BACKGROUND</span><label><Upload size={14} /> UPLOAD IMAGE<input type="file" accept="image/*" onChange={(event) => uploadBackground(event.target.files?.[0])} /></label></div>
               <div className="theme-library"><div className="theme-library-title"><h2>Background library</h2><button onClick={() => setSceneCategory("All")}>VIEW ALL <ChevronRight size={13} /></button></div>
-                <div className="theme-categories">{["All", "Abstract", "Scenic", "Nature", "Urban"].map((category) => <button key={category} className={sceneCategory === category ? "category-active" : ""} onClick={() => setSceneCategory(category)}>{category}</button>)}</div>
-                <div className="theme-grid">{visibleScenes.map((scene) => { const index = scenes.indexOf(scene); return <button key={scene.name} className={`theme-tile ${activeScene === index && !customBackground ? "theme-tile-active" : ""}`} onClick={() => selectScene(index)}><span className="theme-tile-image" style={{ backgroundImage: scene.image ? `url("${sceneUrl(scene.image)}")` : "linear-gradient(145deg,#181818,#050505)" }} />{activeScene === index && !customBackground && <Check size={14} />}<strong>{scene.name}</strong></button>; })}</div>
+                <div className="theme-categories">{["All", "Abstract", "Pixel", "Gradients", "Scenic", "Nature", "Urban"].map((category) => <button key={category} className={sceneCategory === category ? "category-active" : ""} onClick={() => setSceneCategory(category)}>{category}</button>)}</div>
+                <div className="theme-grid">{visibleScenes.map((scene) => { const index = scenes.indexOf(scene); return <button key={scene.name} className={`theme-tile ${activeScene === index && !customBackground ? "theme-tile-active" : ""}`} onClick={() => selectScene(index)}><span className="theme-tile-image" style={{ backgroundImage: cssBackground(sceneUrl(scene.image)) || "linear-gradient(145deg,#181818,#050505)" }} />{activeScene === index && !customBackground && <Check size={14} />}<strong>{scene.name}</strong></button>; })}</div>
               </div>
             </div>}
             {settingSection === "Timer" && <div className="settings-form"><label>Focus duration <span><input type="number" min="1" max="180" value={focusMinutes} onChange={(event) => { const value = Math.max(1, Number(event.target.value) || 1); setFocusMinutes(value); if (!timerRunning && timerMode === "focus") setSecondsLeft(value * 60); }} /> MIN</span></label><label>Break duration <span><input type="number" min="1" max="60" value={breakMinutes} onChange={(event) => { const value = Math.max(1, Number(event.target.value) || 1); setBreakMinutes(value); if (!timerRunning && timerMode === "break") setSecondsLeft(value * 60); }} /> MIN</span></label><div className="settings-divider" /><p>Completed focus sessions are counted automatically.</p><button className="plain-setting" onClick={resetFocus}><RotateCcw size={15} /> RESET CURRENT TIMER</button></div>}
@@ -366,7 +396,6 @@ export default function Workspace() {
         </motion.aside>}
       </AnimatePresence>
       {panel && <button className="panel-scrim" aria-label="Close panel" onClick={() => setPanel(null)} />}
-      <footer className="app-status"><span><i /> XSTATE / PERSONAL SPACE</span><span>{selectedMusic ? `SOUND · ${selectedMusic.toUpperCase()}` : "QUIET MODE"}</span></footer>
     </main>
   );
 }

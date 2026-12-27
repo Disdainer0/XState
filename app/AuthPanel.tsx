@@ -1,0 +1,143 @@
+"use client";
+
+import { type FormEvent, useState } from "react";
+import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
+import Link from "next/link";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+type AuthMode = "signup" | "login" | "forgot";
+
+type AuthPanelProps = {
+  supabase: SupabaseClient;
+  variant: "welcome" | "dialog";
+  initialMode?: "signup" | "login";
+  onGuest?: () => void;
+  onClose?: () => void;
+};
+
+export default function AuthPanel({ supabase, variant, initialMode = "signup", onGuest, onClose }: AuthPanelProps) {
+  const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  function switchMode(nextMode: AuthMode) {
+    setMode(nextMode);
+    setError("");
+    setMessage("");
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+    if (mode === "signup" && password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      if (mode === "signup") {
+        const { data, error: authError } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=/` },
+        });
+        if (authError) throw authError;
+        if (!data.session) setMessage("Check your email to confirm your account.");
+      } else if (mode === "login") {
+        const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
+        if (authError) throw authError;
+      } else {
+        const { error: authError } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+        });
+        if (authError) throw authError;
+        setMessage("If an account exists for this email, a password reset link is on its way.");
+      }
+    } catch (authError) {
+      setError(authError instanceof Error ? authError.message : "Authentication failed. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signInWithGoogle() {
+    setError("");
+    setBusy(true);
+    try {
+      const { error: authError } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/auth/callback?next=/` },
+      });
+      if (authError) throw authError;
+    } catch (authError) {
+      setError(authError instanceof Error ? authError.message : "Google sign in failed. Please try again.");
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`auth-screen ${variant === "dialog" ? "auth-screen-dialog" : ""}`} role={variant === "welcome" ? "main" : undefined}>
+      <section className="auth-card" role={variant === "dialog" ? "dialog" : undefined} aria-modal={variant === "dialog" ? true : undefined} aria-label={mode === "signup" ? "Create an account" : mode === "login" ? "Log in" : "Reset password"}>
+        {variant === "dialog" && <button className="auth-close" onClick={onClose} aria-label="Close sign in"><X size={18} /></button>}
+        <Link className="auth-brand" href="/" aria-label="XState home">XSTATE</Link>
+        {mode === "forgot" ? (
+          <>
+            <button className="auth-back" onClick={() => switchMode("login")}><ArrowLeft size={14} /> Back to log in</button>
+            <h1>Reset your password</h1>
+            <p className="auth-intro">We’ll email you a link to choose a new password.</p>
+          </>
+        ) : (
+          <>
+            <h1>{variant === "welcome" ? "Make space for what matters." : mode === "signup" ? "Create your account" : "Welcome back"}</h1>
+            <p className="auth-intro">{variant === "welcome" ? "A quieter place to focus, one session at a time." : mode === "signup" ? "Your workspace, ready whenever you are." : "Log in to continue to your workspace."}</p>
+          </>
+        )}
+
+        {mode !== "forgot" && (
+          <>
+            <button className="auth-google" onClick={() => void signInWithGoogle()} disabled={busy}>
+              <GoogleMark /> Увійти через Google
+            </button>
+            <div className="auth-separator"><span>OR</span></div>
+          </>
+        )}
+
+        <form className="auth-form" onSubmit={(event) => void submit(event)}>
+          <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+          {mode !== "forgot" && (
+            <label>Password
+              <span className="auth-password">
+                <input type={showPassword ? "text" : "password"} autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} minLength={6} required />
+                <button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+              </span>
+            </label>
+          )}
+          {mode === "signup" && <label>Confirm password<input type={showPassword ? "text" : "password"} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={6} required /></label>}
+          {mode === "login" && <button className="auth-text-link auth-forgot" type="button" onClick={() => switchMode("forgot")}>Forgot password?</button>}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          {message && <p className="auth-message" role="status"><Check size={14} />{message}</p>}
+          <button className="auth-submit" type="submit" disabled={busy}>{busy ? "PLEASE WAIT…" : mode === "signup" ? "SIGN UP" : mode === "login" ? "LOG IN" : "SEND RESET LINK"}</button>
+        </form>
+
+        {mode !== "forgot" && (
+          <p className="auth-switch">
+            {mode === "signup" ? "Have an account? " : "New to XState? "}
+            <button className="auth-text-link" onClick={() => switchMode(mode === "signup" ? "login" : "signup")}>{mode === "signup" ? "Log in" : "Create account"}</button>
+          </p>
+        )}
+        {variant === "welcome" && <button className="auth-guest" onClick={onGuest}>Stay logged out <span aria-hidden="true">→</span></button>}
+      </section>
+    </div>
+  );
+}
+
+function GoogleMark() {
+  return <svg aria-hidden="true" viewBox="0 0 48 48" className="google-mark"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z" /><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.25 5.48-4.72 7.18l7.62 5.91c4.45-4.11 7.14-10.16 7.14-17.56Z" /><path fill="#FBBC05" d="M10.53 28.59a14.4 14.4 0 0 1 0-9.18l-7.98-6.19a23.93 23.93 0 0 0 0 21.56l7.98-6.19Z" /><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.9-5.89l-7.62-5.91c-2.12 1.42-4.84 2.26-8.28 2.26-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z" /></svg>;
+}

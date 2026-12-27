@@ -1,14 +1,19 @@
 "use client";
 
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
+import NextImage from "next/image";
 import {
   BarChart3, Check, ChevronRight, Cloud, HelpCircle, Home, Headphones,
-  Image, List, Maximize2, Music2, Pause, PenLine, Play,
-  Plus, Quote, RotateCcw, Settings, Share2, SkipForward, Sun, Timer, Trash2,
+  Image, List, LogOut, Mail, Maximize2, Music2, Pause, PenLine, Play,
+  Plus, Quote, RotateCcw, Settings, Share2, ShieldCheck, SkipForward, Sun, Timer, Trash2,
   Upload, UserCircle, Users, Volume2, VolumeX, X, Sparkles, PlayCircle,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { User } from "@supabase/supabase-js";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
+import { createClient } from "@/utils/supabase/client";
+import { applyWorkspaceBackup, createWorkspaceBackup, mergeWorkspaceBackups, parseWorkspaceBackup, type WorkspaceBackup } from "@/utils/workspace-backup";
+import AuthPanel from "./AuthPanel";
 import NoteEditor from "./NoteEditor";
 import { customWallpapers } from "./custom-wallpapers.generated";
 
@@ -81,6 +86,7 @@ const settingSections = [
 
 type PanelName = "tasks" | "music" | "notes" | "settings" | null;
 type SettingName = (typeof settingSections)[number]["name"];
+type WorkspaceMigration = { userId: string; account: WorkspaceBackup; local: WorkspaceBackup };
 const sceneUrl = (image: string) => {
   if (!image) return "";
   if (image.startsWith("linear-gradient") || image.startsWith("radial-gradient") || image.startsWith("conic-gradient")) return image;
@@ -109,8 +115,21 @@ function formatClock(date: Date, use24Hour: boolean) {
 }
 
 export default function Workspace() {
+  const supabase = useMemo(() => createClient(), []);
   const [panel, setPanel] = useState<PanelName>(null);
   const [settingSection, setSettingSection] = useState<SettingName>("Themes");
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [guestAccepted, setGuestAccepted] = useState(false);
+  const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [authDialogMode, setAuthDialogMode] = useState<"signup" | "login">("signup");
+  const [workspaceReadyFor, setWorkspaceReadyFor] = useState<string | null>(null);
+  const [pendingMigration, setPendingMigration] = useState<WorkspaceMigration | null>(null);
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [accountError, setAccountError] = useState("");
+  const [displayNameDraft, setDisplayNameDraft] = useState("");
+  const [nameEditing, setNameEditing] = useState(false);
+  const [accountBusy, setAccountBusy] = useState(false);
   const [musicTab, setMusicTab] = useState("Sounds");
   const [sceneCategory, setSceneCategory] = useState("All");
   const [selectedMusic, setSelectedMusic] = useState("");
@@ -150,6 +169,117 @@ export default function Workspace() {
   const doneTasks = tasks.filter((task) => task.done).length;
   const currentScene = scenes[activeScene];
   const background = customBackground || sceneUrl(currentScene.image);
+  const userId = user?.id;
+
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextUser = session?.user ?? null;
+      setUser(nextUser);
+      if (nextUser) {
+        localStorage.removeItem("xstate-guest-mode");
+        setGuestAccepted(false);
+        setAuthDialogOpen(false);
+        setDisplayNameDraft(String(nextUser.user_metadata.full_name ?? nextUser.user_metadata.name ?? ""));
+      } else {
+        localStorage.removeItem("xstate-active-account");
+        if (localStorage.getItem("xstate-guest-mode") === "true") setGuestAccepted(true);
+      }
+      setAuthLoading(false);
+    });
+
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (error) setAccountError(error.message);
+      const currentUser = data.session?.user ?? null;
+      setUser(currentUser);
+      setGuestAccepted(!currentUser && localStorage.getItem("xstate-guest-mode") === "true");
+      if (currentUser) setDisplayNameDraft(String(currentUser.user_metadata.full_name ?? currentUser.user_metadata.name ?? ""));
+      setAuthLoading(false);
+    });
+
+    return () => subscription.unsubscribe();
+  }, [supabase]);
+
+  useEffect(() => {
+    if (!userId) {
+      setWorkspaceReadyFor(null);
+      setPendingMigration(null);
+      return;
+    }
+
+    const accountUserId = userId;
+    let cancelled = false;
+    setWorkspaceReadyFor(null);
+    setPendingMigration(null);
+    async function loadWorkspace() {
+      const { data, error } = await supabase
+        .from("user_workspaces")
+        .select("data")
+        .eq("user_id", accountUserId)
+        .maybeSingle();
+      if (cancelled) return;
+      if (error) {
+        setAccountError(`Could not load account data: ${error.message}`);
+        return;
+      }
+
+      try {
+        let backup;
+        if (data) {
+          const accountBackup = parseWorkspaceBackup(data.data);
+          const localBackup = createWorkspaceBackup();
+          const lastAccountId = localStorage.getItem("xstate-active-account");
+          const hasLocalData = localBackup.tasks.length > 0 ||
+            localBackup.completedSessions > 0 ||
+            Object.keys(localBackup.local).length > 0;
+          if (lastAccountId !== accountUserId && hasLocalData) {
+            setPendingMigration({ userId: accountUserId, account: accountBackup, local: localBackup });
+            return;
+          }
+          backup = accountBackup;
+        } else {
+          backup = createWorkspaceBackup();
+          const { error: saveError } = await supabase
+            .from("user_workspaces")
+            .upsert({ user_id: accountUserId, data: backup }, { onConflict: "user_id" });
+          if (saveError) throw saveError;
+        }
+        if (cancelled) return;
+        applyWorkspaceBackup(backup);
+        localStorage.setItem("xstate-active-account", accountUserId);
+        const saved = backup.local;
+        const savedName = saved["xstate-name"];
+        const savedNote = saved["xstate-note"] ?? "";
+        const savedScene = Number(saved["xstate-scene"]);
+        setGreetingName(savedName || "there");
+        setNote(savedNote);
+        setNoteText(new DOMParser().parseFromString(savedNote, "text/html").body.textContent ?? "");
+        setActiveScene(Number.isInteger(savedScene) && savedScene >= 0 && savedScene < scenes.length ? savedScene : 0);
+        setCustomBackground(saved["xstate-custom-background"] ?? "");
+        setUse24Hour(saved["xstate-clock-24h"] !== "false");
+        setAccountError("");
+        setWorkspaceReadyFor(accountUserId);
+      } catch (loadError) {
+        setAccountError(`Could not prepare account data: ${loadError instanceof Error ? loadError.message : "Unknown error"}`);
+      }
+    }
+
+    void loadWorkspace();
+    return () => { cancelled = true; };
+  }, [supabase, userId]);
+
+  useEffect(() => {
+    if (!userId || workspaceReadyFor !== userId) return;
+    const timeout = window.setTimeout(() => {
+      void supabase
+        .from("user_workspaces")
+        .upsert({ user_id: userId, data: createWorkspaceBackup() }, { onConflict: "user_id" })
+        .then(({ error }) => {
+          if (error) setAccountError(`Could not save account data: ${error.message}`);
+          else setAccountError("");
+        });
+    }, 700);
+    return () => window.clearTimeout(timeout);
+  }, [supabase, userId, workspaceReadyFor, tasks, completedSessions, greetingName, note, activeScene, customBackground, use24Hour]);
 
   useEffect(() => {
     const tick = () => setClock(new Date());
@@ -209,6 +339,87 @@ export default function Workspace() {
     void audioRef.current?.close();
     if (localTrack) URL.revokeObjectURL(localTrack);
   }, [localTrack]);
+
+  function continueAsGuest() {
+    localStorage.setItem("xstate-guest-mode", "true");
+    localStorage.removeItem("xstate-active-account");
+    setGuestAccepted(true);
+  }
+
+  async function chooseWorkspaceMigration(mergeLocal: boolean) {
+    if (!pendingMigration || pendingMigration.userId !== userId) return;
+    setMigrationBusy(true);
+    const backup = mergeLocal
+      ? mergeWorkspaceBackups(pendingMigration.account, pendingMigration.local)
+      : pendingMigration.account;
+    if (mergeLocal) {
+      const { error } = await supabase
+        .from("user_workspaces")
+        .upsert({ user_id: pendingMigration.userId, data: backup }, { onConflict: "user_id" });
+      if (error) {
+        setAccountError(`Could not merge local data: ${error.message}`);
+        setMigrationBusy(false);
+        return;
+      }
+    }
+    applyWorkspaceBackup(backup);
+    localStorage.setItem("xstate-active-account", pendingMigration.userId);
+    const saved = backup.local;
+    const savedNote = saved["xstate-note"] ?? "";
+    const savedScene = Number(saved["xstate-scene"]);
+    setGreetingName(saved["xstate-name"] || "there");
+    setNote(savedNote);
+    setNoteText(new DOMParser().parseFromString(savedNote, "text/html").body.textContent ?? "");
+    setActiveScene(Number.isInteger(savedScene) && savedScene >= 0 && savedScene < scenes.length ? savedScene : 0);
+    setCustomBackground(saved["xstate-custom-background"] ?? "");
+    setUse24Hour(saved["xstate-clock-24h"] !== "false");
+    setAccountError("");
+    setWorkspaceReadyFor(pendingMigration.userId);
+    setPendingMigration(null);
+    setMigrationBusy(false);
+  }
+
+  async function saveDisplayName() {
+    const name = displayNameDraft.trim();
+    if (!name) {
+      setAccountError("Display name cannot be empty.");
+      return;
+    }
+    setAccountBusy(true);
+    const { error } = await supabase.auth.updateUser({ data: { full_name: name } });
+    setAccountBusy(false);
+    if (error) setAccountError(`Could not update display name: ${error.message}`);
+    else {
+      setAccountError("");
+      setNameEditing(false);
+    }
+  }
+
+  async function signOut() {
+    localStorage.setItem("xstate-guest-mode", "true");
+    localStorage.removeItem("xstate-active-account");
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      localStorage.removeItem("xstate-guest-mode");
+      if (userId) localStorage.setItem("xstate-active-account", userId);
+      setAccountError(`Could not sign out: ${error.message}`);
+    } else {
+      setGuestAccepted(true);
+      setAccountError("");
+    }
+  }
+
+  async function deleteAccount() {
+    if (!window.confirm("Permanently delete your XState account and synced workspace data? This cannot be undone.")) return;
+    setAccountBusy(true);
+    const { error } = await supabase.rpc("delete_user_account");
+    setAccountBusy(false);
+    if (error) {
+      setAccountError(`Could not delete account: ${error.message}`);
+      return;
+    }
+    await signOut();
+  }
 
   function openPanel(nextPanel: PanelName) {
     setPanel((current) => current === nextPanel ? null : nextPanel);
@@ -380,6 +591,14 @@ export default function Workspace() {
 
   const visibleScenes = scenes.filter((scene) => sceneCategory === "All" || scene.category === sceneCategory);
 
+  if (authLoading) {
+    return <main className="auth-screen"><p className="auth-loading">Loading your workspace…</p></main>;
+  }
+
+  if (!user && !guestAccepted) {
+    return <AuthPanel supabase={supabase} variant="welcome" onGuest={continueAsGuest} />;
+  }
+
   return (
     <MotionConfig reducedMotion="user">
     <main className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
@@ -499,7 +718,47 @@ export default function Workspace() {
             {settingSection === "Extras" && <div className="settings-form"><button className="setting-toggle" onClick={() => openPanel("music")}><span>Ambient sounds</span><Music2 size={16} /></button><button className="setting-toggle" onClick={toggleFullscreen}><span>Full screen</span><Maximize2 size={16} /></button><p>Ambient sounds are generated locally in your browser.</p></div>}
             {settingSection === "Rooms" && <div className="empty-setting"><Users size={30} /><h2>Focus together</h2><p>Shared rooms and live presence need an XState account and server connection.</p><button disabled>ROOMS COMING LATER</button></div>}
             {settingSection === "Share" && <div className="empty-setting"><Share2 size={28} /><h2>Share your space</h2><p>Send a link to this focus workspace.</p><button onClick={() => void shareWorkspace()}>{shareMessage || "COPY WORKSPACE LINK"}</button></div>}
-            {settingSection === "Account" && <div className="empty-setting"><UserCircle size={28} /><h2>Local workspace</h2><p>Your tasks and notes stay in this browser. Account sync is not connected.</p></div>}
+            {settingSection === "Account" && (user ? (() => {
+              const avatar = user.user_metadata.avatar_url ?? user.user_metadata.picture;
+              const name = String(user.user_metadata.full_name ?? user.user_metadata.name ?? user.email?.split("@")[0] ?? "XState user");
+              const provider = String(user.app_metadata.provider ?? user.app_metadata.providers?.[0] ?? "email");
+              return <div className="account-content">
+                <div className="account-profile">
+                  <div className="account-avatar">{typeof avatar === "string" && avatar ? <NextImage src={avatar} alt="" width={49} height={49} unoptimized /> : <UserCircle size={30} />}</div>
+                  <div><h2>{name}</h2><p>{user.email}</p></div>
+                </div>
+                <div className="account-details">
+                  <div><span>Sign-in method</span><strong><ShieldCheck size={14} />{provider === "google" ? "Google" : "Email"}</strong></div>
+                  <div><span>Account status</span><strong><i className="account-status-dot" />Active</strong></div>
+                  <div><span>Workspace sync</span><strong><Cloud size={14} />{workspaceReadyFor === user.id ? "Synced" : "Connecting…"}</strong></div>
+                </div>
+                <div className="account-name-edit">
+                  {nameEditing ? <>
+                    <label htmlFor="account-display-name">Display name</label>
+                    <input id="account-display-name" value={displayNameDraft} onChange={(event) => setDisplayNameDraft(event.target.value)} maxLength={80} />
+                    <div className="account-actions-row">
+                      <button className="plain-setting" disabled={accountBusy} onClick={() => void saveDisplayName()}><Check size={14} /> SAVE NAME</button>
+                      <button className="account-cancel" onClick={() => { setNameEditing(false); setAccountError(""); }}>CANCEL</button>
+                    </div>
+                  </> : <button className="plain-setting" onClick={() => { setDisplayNameDraft(name); setNameEditing(true); setAccountError(""); }}><UserCircle size={14} /> CHANGE DISPLAY NAME</button>}
+                </div>
+                {accountError && <p className="account-error" role="alert">{accountError}</p>}
+                <div className="account-actions">
+                  <button className="plain-setting" onClick={() => void signOut()}><LogOut size={14} /> SIGN OUT</button>
+                  <button className="account-delete" disabled={accountBusy} onClick={() => void deleteAccount()}><Trash2 size={14} /> DELETE ACCOUNT</button>
+                </div>
+                <p className="account-sync-note">Your tasks, notes, and workspace preferences sync to this account.</p>
+              </div>;
+            })() : <div className="account-content account-guest">
+              <div className="account-profile"><div className="account-avatar"><UserCircle size={30} /></div><div><h2>Guest</h2><p>This workspace is saved on this device.</p></div></div>
+              <div className="account-details"><div><span>Account status</span><strong><i className="account-status-dot" />Guest</strong></div><div><span>Workspace data</span><strong><Mail size={14} />Stored locally</strong></div></div>
+              {accountError && <p className="account-error" role="alert">{accountError}</p>}
+              <div className="account-actions">
+                <button className="plain-setting" onClick={() => { setAuthDialogMode("login"); setAuthDialogOpen(true); }}><LogOut size={14} /> SIGN IN</button>
+                <button className="plain-setting" onClick={() => { setAuthDialogMode("signup"); setAuthDialogOpen(true); }}><UserCircle size={14} /> CREATE ACCOUNT</button>
+              </div>
+              <p className="account-sync-note">Your local workspace will be copied to your account when you create one.</p>
+            </div>)}
             {settingSection === "Support" && <div className="empty-setting"><HelpCircle size={28} /><h2>Need a hand?</h2><p>Use the clock to start a focus session. Your tasks and notes are available from the lower-left dock.</p><button onClick={() => setPanel(null)}>BACK TO WORKSPACE</button></div>}
             {settingSection === "What's New" && <div className="empty-setting"><Sparkles size={28} /><h2>XState updates</h2><p>This workspace includes focus and break timers, task tracking, local notes, ambient sound, and custom scenes.</p></div>}
             {settingSection === "Getting Started" && <div className="empty-setting"><PlayCircle size={28} /><h2>Make a little space</h2><p>Start a focus block from the center clock. Open Tasks, Sounds, and Notepad from the dock; choose a scene in Settings.</p><button onClick={() => setPanel(null)}>START HERE</button></div>}
@@ -507,6 +766,17 @@ export default function Workspace() {
         </motion.aside>}
       </AnimatePresence>
       {panel && <button className="panel-scrim" aria-label="Close panel" onClick={() => setPanel(null)} />}
+      {pendingMigration && <div className="account-migration-overlay">
+        <section className="account-migration-card" role="dialog" aria-modal="true" aria-labelledby="account-migration-title">
+          <span className="settings-kicker">WORKSPACE DATA</span>
+          <h2 id="account-migration-title">This device has local data</h2>
+          <p>Choose whether to merge this device’s tasks, notes, and preferences into your account, or use the workspace already saved there.</p>
+          {accountError && <p className="account-error" role="alert">{accountError}</p>}
+          <button className="auth-submit" disabled={migrationBusy} onClick={() => void chooseWorkspaceMigration(true)}>{migrationBusy ? "SAVING…" : "MERGE LOCAL DATA"}</button>
+          <button className="account-migration-secondary" disabled={migrationBusy} onClick={() => void chooseWorkspaceMigration(false)}>USE ACCOUNT DATA</button>
+        </section>
+      </div>}
+      {authDialogOpen && <AuthPanel supabase={supabase} variant="dialog" initialMode={authDialogMode} onClose={() => setAuthDialogOpen(false)} />}
     </main>
     </MotionConfig>
   );

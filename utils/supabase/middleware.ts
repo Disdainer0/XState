@@ -29,7 +29,7 @@ export async function updateSession(request: NextRequest) {
   });
 
   const { error } = await supabase.auth.getUser();
-  if (error) throw error;
+  if (error && error.name !== "AuthSessionMissingError") throw error;
 
   return supabaseResponse;
 }

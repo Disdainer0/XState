@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   title: "XState - Enter your state.",
   description: "A quieter workspace for your next deep-focus session.",
   icons: {
-    icon: "/XState/favicon/faviconxstate.png",
+    icon: "/favicon/faviconxstate.png",
   },
 };
 

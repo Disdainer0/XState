@@ -16,7 +16,7 @@ const files = (await readdir(wallpaperDirectory, { withFileTypes: true }))
 const wallpapers = files.map((filename) => ({
   name: path.basename(filename, path.extname(filename)),
   category: "Custom",
-  image: `/XState/custom-wallpapers/${encodeURIComponent(filename)}`,
+  image: `/custom-wallpapers/${encodeURIComponent(filename)}`,
 }));
 
 await writeFile(

@@ -1,6 +1,7 @@
 node_modules
 .next
 out
+.env*.local
 
 .next/
 node_modules/

@@ -138,7 +138,6 @@ export default function Workspace() {
   const [localTrack, setLocalTrack] = useState("");
   const [shareMessage, setShareMessage] = useState("");
   const [backgroundError, setBackgroundError] = useState("");
-  const workspaceRef = useRef<HTMLElement | null>(null);
   const audioRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const gainRef = useRef<GainNode | null>(null);
@@ -151,63 +150,6 @@ export default function Workspace() {
   const doneTasks = tasks.filter((task) => task.done).length;
   const currentScene = scenes[activeScene];
   const background = customBackground || sceneUrl(currentScene.image);
-
-  useEffect(() => {
-    const workspace = workspaceRef.current;
-    if (!workspace || !window.matchMedia("(pointer: fine) and (prefers-reduced-motion: no-preference)").matches) return;
-
-    let frame = 0;
-    let lastFrameTime = 0;
-    let currentX = 0;
-    let currentY = 0;
-    let targetX = 0;
-    let targetY = 0;
-
-    const applyParallax = (time: number) => {
-      const elapsed = lastFrameTime ? Math.min(time - lastFrameTime, 64) : 16;
-      const easing = 1 - Math.exp(-elapsed / 120);
-      lastFrameTime = time;
-      currentX += (targetX - currentX) * easing;
-      currentY += (targetY - currentY) * easing;
-
-      if (Math.abs(targetX - currentX) < 0.01) currentX = targetX;
-      if (Math.abs(targetY - currentY) < 0.01) currentY = targetY;
-      workspace.style.setProperty("--parallax-x", `${currentX}px`);
-      workspace.style.setProperty("--parallax-y", `${currentY}px`);
-
-      if (currentX !== targetX || currentY !== targetY) {
-        frame = window.requestAnimationFrame(applyParallax);
-      } else {
-        frame = 0;
-        lastFrameTime = 0;
-      }
-    };
-    const scheduleParallax = () => {
-      if (!frame) frame = window.requestAnimationFrame(applyParallax);
-    };
-    const handlePointerMove = (event: PointerEvent) => {
-      const bounds = workspace.getBoundingClientRect();
-      if (!bounds.width || !bounds.height) return;
-      targetX = ((event.clientX - bounds.left) / bounds.width - 0.5) * 6;
-      targetY = ((event.clientY - bounds.top) / bounds.height - 0.5) * 6;
-      scheduleParallax();
-    };
-    const resetParallax = () => {
-      targetX = 0;
-      targetY = 0;
-      scheduleParallax();
-    };
-
-    workspace.addEventListener("pointermove", handlePointerMove, { passive: true });
-    workspace.addEventListener("pointerleave", resetParallax);
-    window.addEventListener("resize", resetParallax);
-    return () => {
-      workspace.removeEventListener("pointermove", handlePointerMove);
-      workspace.removeEventListener("pointerleave", resetParallax);
-      window.removeEventListener("resize", resetParallax);
-      if (frame) window.cancelAnimationFrame(frame);
-    };
-  }, []);
 
   useEffect(() => {
     const tick = () => setClock(new Date());
@@ -440,7 +382,7 @@ export default function Workspace() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <main ref={workspaceRef} className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
+    <main className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
       <div className="focus-backdrop" />
       <header className="focus-topbar">
         <a className="workspace-name" href="#home" aria-label="XState home">XSTATE</a>
@@ -454,17 +396,17 @@ export default function Workspace() {
           {!ambientView && <motion.div
             key={focusView ? "focus" : focusSelectionView ? "selection" : "home"}
             className="clock-content"
-            initial={{ opacity: 0, y: 16, filter: "blur(7px)" }}
-            animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-            exit={{ opacity: 0, y: -12, filter: "blur(4px)" }}
-            transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
           >
-            {focusSelectionView && <div className="focus-prompt"><h1>{focusView ? "Session progress" : "What do you want to focus on?"}</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={index < completedSessions % 4 ? "preset-dot-complete" : ""} />)}</span></div>}
+            {focusSelectionView && <div className="focus-prompt"><h1>{focusView ? "Session progress" : "What do you want to focus on?"}</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed${timerRunning && timerMode === "focus" ? ", focus session active" : ""} in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={`${index < completedSessions % 4 ? "preset-dot-complete" : ""} ${timerRunning && timerMode === "focus" && index === completedSessions % 4 ? "preset-dot-active" : ""}`} />)}</span></div>}
             {showGreeting && !focusSelectionView && !focusView && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
             {!focusSelectionView && !focusView ? (
               <div className="clock-readout clock-static" aria-label="Current time">
                 <AnimatePresence mode="popLayout" initial={false}>
-                  <motion.span key={clock ? formatClock(clock, use24Hour) : "--:--"} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.24, ease: "easeOut" }}>
+                  <motion.span key={clock ? formatClock(clock, use24Hour) : "--:--"} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
                     {clock ? formatClock(clock, use24Hour) : "--:--"}
                   </motion.span>
                 </AnimatePresence>
@@ -472,7 +414,7 @@ export default function Workspace() {
             ) : (
               <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : startFocus} aria-label={focusView ? "Pause or resume focus timer" : "Start focus session"}>
                 <AnimatePresence mode="popLayout" initial={false}>
-                  <motion.span key={formatTimer(secondsLeft)} initial={{ opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -7 }} transition={{ duration: 0.24, ease: "easeOut" }}>
+                  <motion.span key={formatTimer(secondsLeft)} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
                     {formatTimer(secondsLeft)}
                   </motion.span>
                 </AnimatePresence>
@@ -503,7 +445,7 @@ export default function Workspace() {
       </div>
 
       <AnimatePresence>
-        {panel === "tasks" && <motion.section className="floating-panel task-card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} aria-label="Tasks">
+        {panel === "tasks" && <motion.section className="floating-panel task-card" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }} aria-label="Tasks">
           <header className="panel-titlebar"><span className="panel-icon"><List size={17} /></span><h2>Tasks</h2><button className="panel-action" aria-label="Task settings" onClick={() => { setSettingSection("Tasks"); setPanel("settings"); }}><Settings size={17} /></button></header>
           <div className="task-card-content">
             <div className="task-card-list">
@@ -518,7 +460,7 @@ export default function Workspace() {
           </div>
         </motion.section>}
 
-        {panel === "music" && <motion.section className="floating-panel music-card" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} aria-label="Sounds and playlists">
+        {panel === "music" && <motion.section className="floating-panel music-card" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }} aria-label="Sounds and playlists">
           <header className="music-card-heading"><div className="music-tabs">{["Sounds", "My Music", "Playlist Library"].map((tab) => <button key={tab} className={musicTab === tab ? "tab-active" : ""} onClick={() => setMusicTab(tab)}>{tab}</button>)}</div><button className="panel-close" onClick={() => setPanel(null)} aria-label="Close music panel"><X size={17} /></button></header>
           {musicTab === "Sounds" && <div className="sound-grid">{musicChoices.map((sound) => <button key={sound.name} className={`sound-tile ${selectedMusic === sound.name ? "sound-selected" : ""}`} onClick={() => selectedMusic === sound.name ? stopSound() : void selectSound(sound.name, sound.frequency)}><Music2 className="sound-emoji" size={22} /><span>{sound.name}</span>{selectedMusic === sound.name && <span className="sound-playing"><i /><i /><i /></span>}</button>)}</div>}
           {musicTab === "My Music" && <div className="my-music-panel"><Music2 size={22} /><h3>Bring your own soundtrack</h3><p>Choose an audio file from your device for this session.</p><label className="upload-track"><Upload size={15} /> SELECT AUDIO FILE<input type="file" accept="audio/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) { if (localTrack) URL.revokeObjectURL(localTrack); setLocalTrack(URL.createObjectURL(file)); } }} /></label>{localTrack && <audio controls src={localTrack} className="local-audio" />}</div>}
@@ -526,12 +468,12 @@ export default function Workspace() {
           <footer className="music-card-footer"><span>{selectedMusic ? `PLAYING · ${selectedMusic.toUpperCase()}` : "CHOOSE A SOUND TO BEGIN"}</span>{selectedMusic && <button onClick={stopSound}><VolumeX size={14} /> STOP</button>}</footer>
         </motion.section>}
 
-        {panel === "notes" && <motion.section className="floating-panel notes-card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} aria-label="Notepad">
+        {panel === "notes" && <motion.section className="floating-panel notes-card" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }} aria-label="Notepad">
           <header className="panel-titlebar"><span className="panel-icon"><PenLine size={16} /></span><div><h2>Notepad</h2><small>{noteText.trim() ? noteText.trim().split(/\s+/).length : 0} words · {noteText.length} chars</small></div><button className="panel-action" aria-label="Clear note" onClick={() => updateNote("<p></p>", "")}><Trash2 size={15} /></button><button className="panel-action" aria-label="Close notes" onClick={() => setPanel(null)}><X size={16} /></button></header>
           <NoteEditor content={note} onChange={updateNote} />
         </motion.section>}
 
-        {panel === "settings" && <motion.aside className="settings-drawer" initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ duration: .25 }} aria-label="Settings">
+        {panel === "settings" && <motion.aside className="settings-drawer" initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }} aria-label="Settings">
           <button className="settings-close" onClick={() => setPanel(null)} aria-label="Close settings"><X size={20} /></button>
           <nav className="settings-nav" aria-label="Settings sections"><div className="settings-nav-spacer" />
             {settingSections.map(({ name, icon: Icon }) => <button className={settingSection === name ? "settings-nav-active" : ""} key={name} onClick={() => setSettingSection(name)}><Icon size={15} /><span>{name}</span></button>)}

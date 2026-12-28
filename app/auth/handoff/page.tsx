@@ -3,7 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/app/AuthProvider";
-import { authHandoffSecretStorageKey, sendSessionToOpener, sendSessionViaRealtime } from "@/utils/auth-handoff";
+import {
+  authHandoffFailureMessages,
+  authHandoffSecretStorageKey,
+  sendSessionToOpener,
+  sendSessionViaRealtime,
+  type AuthHandoffFailureStage,
+} from "@/utils/auth-handoff";
 
 export default function AuthHandoffPage() {
   const { supabase, session, loading } = useAuth();
@@ -15,10 +21,21 @@ export default function AuthHandoffPage() {
 
   useEffect(() => {
     const nonce = new URLSearchParams(window.location.search).get("nonce");
-    if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) return;
+    if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) {
+      console.error("[XState auth handoff] Handshake failed: URL nonce is missing or malformed.");
+      setStatus("This sign-in link is invalid. Return to the Notion embed and open sign in again.");
+      return;
+    }
 
     const storageKey = authHandoffSecretStorageKey(nonce);
-    const stored = window.sessionStorage.getItem(storageKey);
+    let stored: string | null;
+    try {
+      stored = window.sessionStorage.getItem(storageKey);
+    } catch (error) {
+      console.error("[XState auth handoff] Handshake failed: sessionStorage could not be read.", error);
+      setConnectionError(authHandoffFailureMessages.handshake);
+      return;
+    }
     if (stored) {
       try {
         const value: unknown = JSON.parse(stored);
@@ -44,21 +61,62 @@ export default function AuthHandoffPage() {
 
     const opener = window.opener;
     if (!opener) {
-      setConnectionError("This tab is not connected to the Notion embed. Open sign in from inside the embed.");
+      console.error("[XState auth handoff] Handshake failed: window.opener is unavailable before OAuth.");
+      setConnectionError(authHandoffFailureMessages.handshake);
       return;
     }
 
     let attempts = 0;
+    let handshakeCompleted = false;
+    const reportFailure = (stage: AuthHandoffFailureStage) => {
+      try {
+        opener.postMessage({ type: "xstate-auth-handoff-error", nonce, stage }, window.location.origin);
+      } catch (error) {
+        console.error(`[XState auth handoff] Could not report ${stage} failure to the embed.`, error);
+      }
+    };
     const requestSecret = () => {
       attempts += 1;
-      opener.postMessage({ type: "xstate-auth-handoff-ready", nonce }, window.location.origin);
+      try {
+        opener.postMessage({ type: "xstate-auth-handoff-ready", nonce }, window.location.origin);
+      } catch (error) {
+        console.error("[XState auth handoff] Handshake request via postMessage failed.", error);
+        reportFailure("handshake");
+        setConnectionError(authHandoffFailureMessages.handshake);
+        handshakeCompleted = true;
+        window.clearInterval(interval);
+        window.clearTimeout(timeout);
+      }
     };
     const timeout = window.setTimeout(() => {
-      if (!window.sessionStorage.getItem(storageKey)) {
-        setConnectionError("Could not establish a secure connection to the Notion embed. Open sign in again from Notion.");
+      let secretStored = false;
+      try {
+        secretStored = Boolean(window.sessionStorage.getItem(storageKey));
+      } catch (error) {
+        console.error("[XState auth handoff] Could not verify the stored handshake secret.", error);
+      }
+      if (!secretStored && !handshakeCompleted) {
+        console.error("[XState auth handoff] Handshake timed out waiting for the embed.");
+        reportFailure("handshake");
+        setConnectionError(authHandoffFailureMessages.handshake);
       }
     }, 11_000);
     const receiveSecret = (event: MessageEvent<unknown>) => {
+      if (
+        event.data &&
+        typeof event.data === "object" &&
+        "type" in event.data &&
+        event.data.type === "xstate-auth-handoff-init"
+      ) {
+        if (event.origin !== window.location.origin) {
+          console.warn("[XState auth handoff] Ignored handshake secret from an unexpected origin.", event.origin);
+          return;
+        }
+        if (event.source !== opener) {
+          console.warn("[XState auth handoff] Ignored handshake secret from an unexpected browsing context.");
+          return;
+        }
+      }
       if (
         event.origin !== window.location.origin ||
         event.source !== opener ||
@@ -78,18 +136,31 @@ export default function AuthHandoffPage() {
 
       const handoffSecretValue = event.data.secret;
       const expiresAt = event.data.expiresAt;
-      window.sessionStorage.setItem(storageKey, JSON.stringify({ secret: handoffSecretValue, expiresAt }));
+      try {
+        window.sessionStorage.setItem(storageKey, JSON.stringify({ secret: handoffSecretValue, expiresAt }));
+      } catch (error) {
+        console.error("[XState auth handoff] Handshake failed: sessionStorage could not save the secret.", error);
+        reportFailure("handshake");
+        setConnectionError(authHandoffFailureMessages.handshake);
+        return;
+      }
+      handshakeCompleted = true;
       setHandoffSecret(handoffSecretValue);
       setHandoffExpiresAt(expiresAt);
       setConnectionError("");
+      console.info("[XState auth handoff] Secure handshake completed.");
       window.clearInterval(interval);
       window.clearTimeout(timeout);
-      opener.postMessage({ type: "xstate-auth-handoff-initialized", nonce }, window.location.origin);
+      try {
+        opener.postMessage({ type: "xstate-auth-handoff-initialized", nonce }, window.location.origin);
+      } catch (error) {
+        console.error("[XState auth handoff] Could not acknowledge handshake completion.", error);
+      }
     };
 
     window.addEventListener("message", receiveSecret);
     const interval = window.setInterval(() => {
-      if (attempts < 20) requestSecret();
+      if (attempts < 20 && !handshakeCompleted) requestSecret();
       else window.clearInterval(interval);
     }, 500);
     requestSecret();
@@ -162,7 +233,14 @@ export default function AuthHandoffPage() {
     const finishHandoff = () => {
       if (!active) return;
       setStatus("Connected. Returning to XState…");
-      window.setTimeout(() => window.location.replace(returnTo), 700);
+      window.setTimeout(() => {
+        try {
+          window.location.replace(returnTo);
+        } catch (error) {
+          console.error("[XState auth handoff] location.replace() back to XState failed.", error);
+          setStatus("Your session was transferred, but this tab could not return to XState. Close it and check the Notion embed.");
+        }
+      }, 700);
     };
     const startRealtimeHandoff = () => {
       if (!active || fallbackStarted) return;

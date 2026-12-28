@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "./AuthProvider";
+import { authHandoffFailureMessages } from "@/utils/auth-handoff";
 
 type AuthMode = "signup" | "login" | "forgot";
 
@@ -149,9 +150,12 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
     if (window.self !== window.top) {
       prepareStandaloneLink();
       const handoffUrl = standaloneUrlRef.current;
-      if (!handoffUrl || !openHandoffWindow(handoffUrl)) {
-        setError("Allow new tabs for Notion, then try Google sign in again.");
+      if (!handoffUrl) {
+        setError("Could not prepare the secure sign-in link. Reload XState and try again.");
+        return;
       }
+      const result = openHandoffWindow(handoffUrl);
+      if (!result.ok) setError(authHandoffFailureMessages[result.stage]);
       return;
     }
     void signInWithGoogle();

@@ -1,6 +1,16 @@
 import type { Session } from "@supabase/supabase-js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+export type AuthHandoffFailureStage = "origin" | "nonce" | "window.open" | "location.replace" | "handshake";
+
+export const authHandoffFailureMessages: Record<AuthHandoffFailureStage, string> = {
+  origin: "Sign-in was stopped because the handoff URL does not match this XState site. Reload the embed and try again.",
+  nonce: "Sign-in was stopped because the handoff link expired or no longer matches this sign-in attempt. Reload the embed and try again.",
+  "window.open": "Your browser did not open a new XState tab. Allow pop-ups for this site, then try again.",
+  "location.replace": "The XState sign-in tab opened, but could not navigate to the secure handoff page. Check your browser site settings and try again.",
+  handshake: "The XState tab opened, but could not establish a secure connection to the Notion embed. Keep both tabs open and try again.",
+};
+
 export function authHandoffChannelName(nonce: string, secret: string) {
   return `xstate-auth-handoff:${nonce}:${secret}`;
 }

@@ -25,6 +25,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [isEmbedded, setIsEmbedded] = useState(false);
+  const [isHandoffTab, setIsHandoffTab] = useState(false);
   const [standaloneUrl, setStandaloneUrl] = useState("");
   const handoffNonce = useRef<string | null>(null);
   const completedHandoffNonce = useRef<string | null>(null);
@@ -75,6 +76,8 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
     window.addEventListener("message", receiveAuthSession);
     const embedded = window.self !== window.top;
     setIsEmbedded(embedded);
+    const search = new URLSearchParams(window.location.search);
+    setIsHandoffTab(search.get("notionAuth") === "1");
     if (embedded) prepareStandaloneLink();
     return () => window.removeEventListener("message", receiveAuthSession);
   }, [supabase]);
@@ -91,7 +94,6 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
     const standalone = new URL("/", window.location.origin);
     standalone.searchParams.set("notionAuth", "1");
     standalone.searchParams.set("handoffNonce", nonce);
-    standalone.searchParams.set("startGoogleOAuth", "1");
     setStandaloneUrl(standalone.toString());
   }
 
@@ -163,6 +165,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
         provider: "google",
         options: {
           redirectTo: authCallbackUrl(externalHandoffNonce ? `/auth/handoff?nonce=${externalHandoffNonce}` : "/"),
+          queryParams: { prompt: "select_account" },
         },
       });
       if (authError) throw authError;
@@ -171,17 +174,6 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       setBusy(false);
     }
   }, [supabase]);
-
-  useEffect(() => {
-    const search = new URLSearchParams(window.location.search);
-    if (
-      window.self === window.top &&
-      search.get("notionAuth") === "1" &&
-      search.get("startGoogleOAuth") === "1"
-    ) {
-      void signInWithGoogle();
-    }
-  }, [signInWithGoogle]);
 
   return (
     <div className={`auth-screen ${variant === "dialog" ? "auth-screen-dialog" : ""}`} role={variant === "welcome" ? "main" : undefined}>
@@ -196,21 +188,21 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
           </>
         ) : (
           <>
-            <h1>{variant === "welcome" ? "Make space for what matters." : mode === "signup" ? "Create your account" : "Welcome back"}</h1>
-            <p className="auth-intro">{variant === "welcome" ? "A quieter place to focus, one session at a time." : mode === "signup" ? "Your workspace, ready whenever you are." : "Log in to continue to your workspace."}</p>
+            <h1>{isHandoffTab ? "Sign in to connect XState" : variant === "welcome" ? "Make space for what matters." : mode === "signup" ? "Create your account" : "Welcome back"}</h1>
+            <p className="auth-intro">{isHandoffTab ? "Choose your Google account and approve access. Your session will return to the Notion embed automatically." : variant === "welcome" ? "A quieter place to focus, one session at a time." : mode === "signup" ? "Your workspace, ready whenever you are." : "Log in to continue to your workspace."}</p>
           </>
         )}
 
         {mode !== "forgot" && (
           <>
             {isEmbedded && standaloneUrl ? (
-              <a className="auth-google" href={standaloneUrl} target="_blank" rel="opener"><GoogleMark />Continue with Google in browser</a>
+              <a className="auth-google" href={standaloneUrl} target="_blank" rel="opener"><GoogleMark />Open XState sign-in in browser</a>
             ) : (
             <button className="auth-google" onClick={() => void signInWithGoogle()} disabled={busy}>
               <GoogleMark /> Увійти через Google
             </button>
             )}
-            {isEmbedded && <p className="auth-standalone-help">Google opens in a browser tab. After sign in, return here to continue in Notion.</p>}
+            {isEmbedded && <p className="auth-standalone-help">Notion cannot share its browser session with the embedded app. Open XState in a browser tab, choose your Google account, and approve access.</p>}
             <div className="auth-separator"><span>OR</span></div>
           </>
         )}

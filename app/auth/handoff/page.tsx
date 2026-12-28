@@ -20,6 +20,24 @@ export default function AuthHandoffPage() {
   const oauthStarted = useRef(false);
 
   useEffect(() => {
+    const bootstrap = new URLSearchParams(window.location.hash.slice(1));
+    const bootstrapSecret = bootstrap.get("handoffSecret");
+    const bootstrapExpiresAt = Number(bootstrap.get("handoffExpiresAt"));
+    const hasBootstrap = bootstrap.has("handoffSecret") || bootstrap.has("handoffExpiresAt");
+    if (hasBootstrap) {
+      try {
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${window.location.pathname}${window.location.search}`,
+        );
+      } catch (error) {
+        console.error("[XState auth handoff] Could not remove bootstrap fragment from browser history.", error);
+        setConnectionError("The browser could not clear the temporary sign-in data from the address bar. Try again.");
+        return;
+      }
+    }
+
     const nonce = new URLSearchParams(window.location.search).get("nonce");
     if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) {
       console.error("[XState auth handoff] Handshake failed: URL nonce is missing or malformed.");
@@ -33,7 +51,7 @@ export default function AuthHandoffPage() {
       stored = window.sessionStorage.getItem(storageKey);
     } catch (error) {
       console.error("[XState auth handoff] Handshake failed: sessionStorage could not be read.", error);
-      setConnectionError(authHandoffFailureMessages.handshake);
+      setConnectionError("This browser could not read the secure sign-in state. Enable site storage and try again.");
       return;
     }
     if (stored) {
@@ -57,6 +75,43 @@ export default function AuthHandoffPage() {
       } catch {
         window.sessionStorage.removeItem(storageKey);
       }
+    }
+
+    if (hasBootstrap) {
+      if (
+        !bootstrapSecret ||
+        !/^[\da-f-]{36}$/i.test(bootstrapSecret) ||
+        !Number.isFinite(bootstrapExpiresAt) ||
+        bootstrapExpiresAt <= Date.now()
+      ) {
+        console.error("[XState auth handoff] Bootstrap fragment is malformed or expired.");
+        setConnectionError("The secure sign-in link is invalid or expired. Start sign in again from the Notion embed.");
+        return;
+      }
+      try {
+        window.sessionStorage.setItem(storageKey, JSON.stringify({
+          secret: bootstrapSecret,
+          expiresAt: bootstrapExpiresAt,
+        }));
+      } catch (error) {
+        console.error("[XState auth handoff] Could not save the handoff secret in sessionStorage.", error);
+        setConnectionError("This browser could not store the secure sign-in state. Enable site storage and try again.");
+        return;
+      }
+      setHandoffSecret(bootstrapSecret);
+      setHandoffExpiresAt(bootstrapExpiresAt);
+      console.info("[XState auth handoff] Restored one-time handoff secret from the URL fragment.");
+      if (window.opener) {
+        try {
+          window.opener.postMessage(
+            { type: "xstate-auth-handoff-initialized", nonce },
+            window.location.origin,
+          );
+        } catch (error) {
+          console.warn("[XState auth handoff] Could not acknowledge fragment bootstrap to the embed.", error);
+        }
+      }
+      return;
     }
 
     const opener = window.opener;

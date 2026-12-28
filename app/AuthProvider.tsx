@@ -114,7 +114,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const expectedSecret = useRef<string | null>(null);
   const expectedNonceExpiresAt = useRef<number | null>(null);
   const openedHandoffWindow = useRef<WindowProxy | null>(null);
-  const handoffHandshakeTimeout = useRef<number | null>(null);
   const completedNonce = useRef<string | null>(null);
   const completedSecret = useRef<string | null>(null);
   const handoffInProgress = useRef(false);
@@ -184,10 +183,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [supabase]);
 
   const createHandoffUrl = useCallback((returnTo: string) => {
-    if (handoffHandshakeTimeout.current !== null) {
-      window.clearTimeout(handoffHandshakeTimeout.current);
-      handoffHandshakeTimeout.current = null;
-    }
     const nonce = crypto.randomUUID();
     const secret = crypto.randomUUID();
     const expiresAt = Date.now() + handoffLifetimeMs;
@@ -209,6 +204,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const handoff = new URL("/auth/handoff", window.location.origin);
     handoff.searchParams.set("nonce", nonce);
     handoff.searchParams.set("returnTo", returnTo);
+    handoff.hash = new URLSearchParams({
+      handoffSecret: secret,
+      handoffExpiresAt: String(expiresAt),
+    }).toString();
     return handoff.toString();
   }, []);
 
@@ -234,29 +233,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       return { ok: false, stage: "nonce" };
     }
+    const bootstrap = new URLSearchParams(handoff.hash.slice(1));
+    if (
+      bootstrap.get("handoffSecret") !== expectedSecret.current ||
+      Number(bootstrap.get("handoffExpiresAt")) !== expectedNonceExpiresAt.current
+    ) {
+      console.error("[XState auth handoff] Bootstrap secret validation failed.");
+      return { ok: false, stage: "handshake" };
+    }
     console.info("[XState auth handoff] Origin and nonce validated; native new-tab navigation is ready.", {
       userActivationActive: navigator.userActivation?.isActive ?? null,
       userAgent: navigator.userAgent,
     });
     openedHandoffWindow.current = null;
-    if (handoffHandshakeTimeout.current !== null) {
-      window.clearTimeout(handoffHandshakeTimeout.current);
-    }
-    handoffHandshakeTimeout.current = window.setTimeout(() => {
-      if (expectedNonce.current !== handoff.searchParams.get("nonce")) return;
-      handoffHandshakeTimeout.current = null;
-      console.error("[XState auth handoff] Handshake timed out before the embed confirmed it.");
-      setHandoffError(authHandoffFailureMessages.handshake);
-    }, 15_000);
     return { ok: true };
   }, []);
 
   const clearPendingHandoff = useCallback((nonce: string) => {
     if (expectedNonce.current !== nonce) return;
-    if (handoffHandshakeTimeout.current !== null) {
-      window.clearTimeout(handoffHandshakeTimeout.current);
-      handoffHandshakeTimeout.current = null;
-    }
     expectedNonce.current = null;
     expectedSecret.current = null;
     expectedNonceExpiresAt.current = null;
@@ -413,20 +407,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (message.type === "xstate-auth-handoff-initialized" && "nonce" in message) {
-        if (
-          event.origin === window.location.origin &&
-          message.nonce === expectedNonce.current &&
-          event.source === openedHandoffWindow.current
-        ) {
-          if (handoffHandshakeTimeout.current !== null) {
-            window.clearTimeout(handoffHandshakeTimeout.current);
-            handoffHandshakeTimeout.current = null;
-          }
-          setHandoffError("");
-          console.info("[XState auth handoff] Embed confirmed the secure handshake.");
-        } else {
+        if (event.origin !== window.location.origin || message.nonce !== expectedNonce.current) {
           console.warn("[XState auth handoff] Ignored invalid handshake confirmation.");
+          return;
         }
+        if (!isWindowProxy(event.source) || (openedHandoffWindow.current && event.source !== openedHandoffWindow.current)) {
+          console.warn("[XState auth handoff] Ignored handshake confirmation from an unexpected browsing context.");
+          return;
+        }
+        openedHandoffWindow.current = event.source;
+        setHandoffError("");
+        console.info("[XState auth handoff] Embed confirmed the secure handshake.");
         return;
       }
       if (event.origin !== window.location.origin) return;

@@ -241,15 +241,16 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .animated-counter { display: inline-block; white-space: pre; font: inherit; font-variant-numeric: tabular-nums; line-height: inherit; }
 .animated-counter > span { display: inline-block; }
 .clock-readout:hover { color: rgba(255,255,255,.92); }
+.clock-selection-readout, .clock-selection-readout:hover { color: #fff; cursor: default; }
 .clock-static { cursor: default; }
 .clock-static:hover { color: #fff; }
-.clock-is-focus { font-size: clamp(62px, 8.5vw, 112px); }
+.clock-is-focus { font-size: clamp(88px, 12vw, 156px); }
 .begin-focus { display: inline-flex; align-items: center; gap: 8px; margin-top: 23px; padding: 9px 12px; border: 1px solid rgba(255,255,255,.26); border-radius: 4px; background: rgba(0,0,0,.22); color: rgba(255,255,255,.78); cursor: pointer; font-size: 8px; letter-spacing: .7px; opacity: .75; transition: opacity .2s, background .2s; }
 .clock-center:hover .begin-focus, .begin-focus:focus-visible { opacity: 1; }
 .begin-focus span { margin-left: 6px; color: rgba(255,255,255,.5); }
-.focus-clock-controls { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
-.clock-control, .clock-control-main { display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; border: 1px solid rgba(255,255,255,.23); border-radius: 4px; background: rgba(0,0,0,.34); color: rgba(255,255,255,.86); cursor: pointer; font-size: 8px; letter-spacing: .4px; }
-.clock-control { width: 34px; padding: 0; }
+.focus-clock-controls { display: flex; align-items: center; gap: 14px; margin-top: 22px; }
+.clock-control, .clock-control-main { display: inline-flex; min-height: 38px; align-items: center; justify-content: center; gap: 7px; padding: 0 12px; border: 1px solid rgba(255,255,255,.23); border-radius: 22px; background: rgba(0,0,0,.34); color: rgba(255,255,255,.86); cursor: pointer; font-size: 9px; letter-spacing: .5px; }
+.clock-control { width: 38px; padding: 0; }
 .clock-control-main:hover, .clock-control:hover { background: rgba(255,255,255,.13); }
 .floating-dock { position: fixed; z-index: 8; bottom: 32px; display: flex; align-items: center; gap: 6px; }
 .dock-left { left: 2.5vw; animation: workspace-enter .42s cubic-bezier(.22,1,.36,1) .07s both; }
@@ -404,6 +405,7 @@ button.square-check { cursor: pointer; }
 @keyframes sound-bar { from { transform: scaleY(.45); } to { transform: scaleY(1); } }
 .focus-prompt { display: flex; flex-direction: column; align-items: center; }
 .focus-prompt h1 { margin: 0 0 20px; font-size: clamp(15px, 1.25vw, 19px); font-weight: 700; }
+.focus-prompt .focus-session-label { margin-bottom: 13px; color: rgba(255,255,255,.64); font-size: 9px; letter-spacing: 1.8px; }
 .focus-presets { display: flex; align-items: center; justify-content: center; gap: 18px; }
 .focus-presets button { padding: 0; border: 0; background: transparent; color: rgba(255,255,255,.58); cursor: pointer; font-size: 9px; }
 .focus-presets .preset-active { color: white; }
@@ -417,6 +419,16 @@ button.square-check { cursor: pointer; }
 .ambient-clock span { font-size: 8px; letter-spacing: 1px; }
 .ambient-clock strong { margin: 8px 0; padding: 12px 16px; border: 1px solid rgba(255,255,255,.35); border-radius: 6px; background: rgba(0,0,0,.2); font-family: var(--mono); font-size: 48px; line-height: 1; }
 .ambient-clock button { display: grid; width: 34px; height: 34px; place-items: center; border: 0; background: transparent; color: white; cursor: pointer; }
+
+.reset-confirm-overlay { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(0,0,0,.62); backdrop-filter: blur(7px); font-family: Arial, sans-serif; }
+.reset-confirm-dialog { width: min(100%, 400px); padding: 27px; border: 1px solid #353a40; background: #101216; box-shadow: 0 24px 90px rgba(0,0,0,.55); }
+.reset-confirm-kicker { color: #9299a4; font-size: 8px; letter-spacing: 1.3px; }
+.reset-confirm-dialog h2 { margin: 10px 0 7px; color: #f2f3f4; font-size: 19px; font-weight: 600; }
+.reset-confirm-dialog p { margin: 0; color: #aab0ba; font-size: 12px; line-height: 1.65; }
+.reset-confirm-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 24px; }
+.reset-confirm-actions button { display: inline-flex; min-height: 37px; align-items: center; justify-content: center; gap: 7px; padding: 0 12px; border: 1px solid #3a4048; background: transparent; color: #e4e6e8; cursor: pointer; font-size: 9px; letter-spacing: .5px; }
+.reset-confirm-actions .reset-confirm-submit { border-color: #f2f2ee; background: #f2f2ee; color: #111212; }
+.reset-confirm-actions button:hover { border-color: #f2f2ee; }
 
 .auth-screen { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; overflow-y: auto; padding: 28px 18px; background: radial-gradient(ellipse at 50% 0%, #1d2020 0%, #0b0c0c 48%, #080909 100%); font-family: Arial, sans-serif; }
 .auth-screen-dialog { background: rgba(3,4,4,.76); backdrop-filter: blur(8px); animation: auth-overlay-arrive .24s ease-out both; }
@@ -508,7 +520,7 @@ button.square-check { cursor: pointer; }
   .quote-button { max-width: 210px; font-size: 11px; }
   .clock-center { width: calc(100vw - 32px); }
   .clock-readout { font-size: clamp(62px, 17vw, 100px); }
-  .clock-is-focus { font-size: clamp(56px, 15vw, 88px); }
+  .clock-is-focus { font-size: clamp(68px, 18vw, 112px); }
   .ambient-clock { top: 100px; right: 18px; }
   .ambient-clock strong { padding: 10px 12px; font-size: 38px; }
   .floating-dock { bottom: calc(22px + env(safe-area-inset-bottom)); gap: 5px; }

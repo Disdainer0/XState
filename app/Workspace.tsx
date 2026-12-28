@@ -2,6 +2,7 @@
 
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import NextImage from "next/image";
+import Link from "next/link";
 import {
   BarChart3, Check, ChevronRight, Cloud, HelpCircle, Home, Headphones,
   Image, List, LogOut, Mail, Maximize2, Music2, Pause, PenLine, Play,
@@ -141,27 +142,15 @@ function formatTimer(value: number) {
 function AnimatedCounter({ value }: { value: string }) {
   return (
     <span className="animated-counter" role="timer" aria-label={value}>
-      {Array.from(value).map((character, index) => (
-        /\d/.test(character) ? (
-          <span className="animated-counter-digit" key={`digit-${index}`} aria-hidden="true">
-            <AnimatePresence initial={false} mode="popLayout">
-              <motion.span
-                key={character}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              >
-                {character}
-              </motion.span>
-            </AnimatePresence>
-          </span>
-        ) : (
-          <span className="animated-counter-static" key={`static-${index}`} aria-hidden="true">
-            {character}
-          </span>
-        )
-      ))}
+      <motion.span
+        key={value}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+        aria-hidden="true"
+      >
+        {value}
+      </motion.span>
     </span>
   );
 }
@@ -862,6 +851,18 @@ export default function Workspace() {
     setPanel((current) => current === nextPanel ? null : nextPanel);
   }
 
+  function goHome() {
+    setPanel(null);
+    setFocusView(false);
+    setFocusSelectionView(false);
+    setAmbientView(false);
+    setAmbientTimerRunning(false);
+    setThemeMode("Home");
+    setTimerRunning(false);
+    setTimerMode("focus");
+    setSecondsLeft(focusMinutes * 60);
+  }
+
   function startFocus() {
     setAmbientView(false);
     setAmbientTimerRunning(false);
@@ -875,8 +876,13 @@ export default function Workspace() {
   }
 
   function resetFocus() {
+    if (!window.confirm("Reset the focus timer and return to focus selection?")) return;
     setTimerRunning(false);
-    setSecondsLeft((timerMode === "focus" ? focusMinutes : breakMinutes) * 60);
+    setTimerMode("focus");
+    setSecondsLeft(focusMinutes * 60);
+    setFocusView(false);
+    setFocusSelectionView(true);
+    setThemeMode("Focus");
   }
 
   function skipFocus() {
@@ -1037,7 +1043,7 @@ export default function Workspace() {
     <main className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
       <div className="focus-backdrop" />
       <header className="focus-topbar">
-        <a className="workspace-name" href="#home" aria-label="XState home">XSTATE</a>
+        <Link className="workspace-name" href="/" aria-label="XState home" onClick={(event) => { event.preventDefault(); goHome(); }}>XSTATE</Link>
         <button className="quote-button" onClick={() => setQuoteIndex((index) => (index + 1) % quotes.length)} aria-label="Show another quote">“{quotes[quoteIndex]}”</button>
       </header>
 
@@ -1082,7 +1088,7 @@ export default function Workspace() {
 
       <div className="floating-dock dock-right" aria-label="Workspace controls">
         <button className={ambientView ? "dock-active" : ""} onClick={enterAmbientMode} aria-label="Ambient mode" title="Ambient"><Cloud size={16} /></button>
-        <button className={!focusSelectionView && !focusView && !ambientView ? "dock-active" : ""} onClick={() => { setFocusView(false); setFocusSelectionView(false); setAmbientView(false); setAmbientTimerRunning(false); setThemeMode("Home"); setTimerRunning(false); setTimerMode("focus"); setSecondsLeft(focusMinutes * 60); }} aria-label="Home clock" title="Home"><Home size={16} /></button>
+        <button className={!focusSelectionView && !focusView && !ambientView ? "dock-active" : ""} onClick={goHome} aria-label="Home clock" title="Home"><Home size={16} /></button>
         <button className={focusSelectionView || focusView ? "dock-active" : ""} onClick={enterFocusSelection} aria-label="Focus timer" title="Focus"><Sun size={16} /></button>
         <button className={panel === "settings" ? "dock-active" : ""} onClick={() => openPanel("settings")} aria-label="Settings" title="Settings"><Settings size={16} /></button>
         <button onClick={toggleFullscreen} aria-label="Toggle fullscreen" title="Fullscreen"><Maximize2 size={16} /></button>

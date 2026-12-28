@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/utils/supabase/client";
+import { sendSessionToOpener } from "@/utils/auth-handoff";
 
 export default function AuthHandoffPage() {
   const supabase = useMemo(() => createClient(), []);
@@ -10,12 +11,19 @@ export default function AuthHandoffPage() {
 
   useEffect(() => {
     const nonce = new URLSearchParams(window.location.search).get("nonce");
-    if (!nonce || !/^[\da-f-]{36}$/i.test(nonce) || !window.opener) {
-      setStatus("Sign in succeeded. Return to the Notion tab; you can close this tab.");
+    if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) {
+      setStatus("Sign in succeeded in this browser tab. Return to Notion and open XState sign in again to connect it.");
+      return;
+    }
+    if (!window.opener) {
+      setStatus("Sign in succeeded, but this tab could not connect to Notion. Return to Notion and open sign in in a new tab.");
       return;
     }
 
+    let cancelled = false;
+    let stopHandoff: (() => void) | undefined;
     void supabase.auth.getSession().then(({ data, error }) => {
+      if (cancelled) return;
       if (error) {
         setStatus(`Could not return your session to Notion: ${error.message}`);
         return;
@@ -25,16 +33,21 @@ export default function AuthHandoffPage() {
         return;
       }
 
-      window.opener.postMessage({
-        type: "xstate-auth-session",
-        nonce,
-        accessToken: data.session.access_token,
-        refreshToken: data.session.refresh_token,
-      }, window.location.origin);
-      setStatus("You’re signed in. Return to the Notion tab; you can close this tab.");
+      setStatus("Signed in. Connecting this session to the Notion embed…");
+      stopHandoff = sendSessionToOpener(window.opener!, nonce, data.session, (delivered) => {
+        if (!cancelled) {
+          setStatus(delivered
+            ? "You’re signed in. Return to Notion; the embedded workspace is now connected."
+            : "Sign in worked, but Notion did not confirm the connection. Keep this tab open and reopen the XState link from Notion.");
+        }
+      });
     }).catch((error: unknown) => {
       setStatus(`Could not return your session to Notion: ${error instanceof Error ? error.message : "Unknown error"}`);
     });
+    return () => {
+      cancelled = true;
+      stopHandoff?.();
+    };
   }, [supabase]);
 
   return (

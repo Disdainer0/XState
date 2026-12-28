@@ -13,6 +13,7 @@ import type { User } from "@supabase/supabase-js";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { createClient } from "@/utils/supabase/client";
 import { applyWorkspaceBackup, createWorkspaceBackup, mergeWorkspaceBackups, parseWorkspaceBackup, type WorkspaceBackup } from "@/utils/workspace-backup";
+import { sendSessionToOpener } from "@/utils/auth-handoff";
 import AuthPanel from "./AuthPanel";
 import NoteEditor from "./NoteEditor";
 import { customWallpapers } from "./custom-wallpapers.generated";
@@ -243,16 +244,19 @@ export default function Workspace() {
     if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) return;
 
     let cancelled = false;
+    let stopHandoff: (() => void) | undefined;
     void supabase.auth.getSession().then(({ data, error }) => {
       if (cancelled || error || !data.session) return;
-      window.opener.postMessage({
-        type: "xstate-auth-session",
-        nonce,
-        accessToken: data.session.access_token,
-        refreshToken: data.session.refresh_token,
-      }, window.location.origin);
+      stopHandoff = sendSessionToOpener(window.opener!, nonce, data.session, (delivered) => {
+        if (!cancelled && !delivered) {
+          setAccountError("Your browser is signed in, but the Notion embed did not confirm the session handoff.");
+        }
+      });
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      stopHandoff?.();
+    };
   }, [supabase, userId]);
 
   useEffect(() => {

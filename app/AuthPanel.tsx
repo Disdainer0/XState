@@ -27,6 +27,8 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
   const [isEmbedded, setIsEmbedded] = useState(false);
   const [standaloneUrl, setStandaloneUrl] = useState("");
   const handoffNonce = useRef<string | null>(null);
+  const completedHandoffNonce = useRef<string | null>(null);
+  const handoffInProgress = useRef(false);
 
   useEffect(() => {
     function receiveAuthSession(event: MessageEvent<unknown>) {
@@ -34,24 +36,40 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       if (
         event.data.type !== "xstate-auth-session" ||
         !("nonce" in event.data) ||
-        event.data.nonce !== handoffNonce.current ||
+        typeof event.data.nonce !== "string" ||
         !("accessToken" in event.data) ||
         typeof event.data.accessToken !== "string" ||
         !("refreshToken" in event.data) ||
         typeof event.data.refreshToken !== "string"
       ) return;
 
-      handoffNonce.current = null;
+      const nonce = event.data.nonce;
+      if (nonce === completedHandoffNonce.current) {
+        acknowledgeHandoff(event, nonce);
+        return;
+      }
+      if (nonce !== handoffNonce.current || handoffInProgress.current) return;
+
+      handoffInProgress.current = true;
       setError("");
       setBusy(true);
       void supabase.auth.setSession({
         access_token: event.data.accessToken,
         refresh_token: event.data.refreshToken,
       }).then(({ error: authError }) => {
-        if (authError) setError(authError.message);
+        if (authError) {
+          setError(authError.message);
+          return;
+        }
+        completedHandoffNonce.current = nonce;
+        handoffNonce.current = null;
+        acknowledgeHandoff(event, nonce);
       }).catch((authError: unknown) => {
         setError(authError instanceof Error ? authError.message : "Could not return the signed-in session to Notion.");
-      }).finally(() => setBusy(false));
+      }).finally(() => {
+        handoffInProgress.current = false;
+        setBusy(false);
+      });
     }
 
     window.addEventListener("message", receiveAuthSession);
@@ -60,6 +78,11 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
     if (embedded) prepareStandaloneLink();
     return () => window.removeEventListener("message", receiveAuthSession);
   }, [supabase]);
+
+  function acknowledgeHandoff(event: MessageEvent<unknown>, nonce: string) {
+    if (!(event.source instanceof Window)) return;
+    event.source.postMessage({ type: "xstate-auth-session-ack", nonce }, event.origin);
+  }
 
   function prepareStandaloneLink() {
     if (handoffNonce.current) return;

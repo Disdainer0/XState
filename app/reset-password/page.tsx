@@ -4,6 +4,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { Check } from "lucide-react";
 import Link from "next/link";
 import { createClient } from "@/utils/supabase/client";
+import { sendSessionToOpener } from "@/utils/auth-handoff";
 
 export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
@@ -39,12 +40,7 @@ export default function ResetPasswordPage() {
       if (handoffNonce && /^[\da-f-]{36}$/i.test(handoffNonce) && window.opener) {
         const { data } = await supabase.auth.getSession();
         if (data.session) {
-          window.opener.postMessage({
-            type: "xstate-auth-session",
-            nonce: handoffNonce,
-            accessToken: data.session.access_token,
-            refreshToken: data.session.refresh_token,
-          }, window.location.origin);
+          sendSessionToOpener(window.opener, handoffNonce, data.session);
         }
       }
     }

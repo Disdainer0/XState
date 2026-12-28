@@ -210,6 +210,7 @@ export default function Workspace() {
   }, [applyWorkspaceToView]);
 
   useEffect(() => {
+    const isAuthHandoffTab = new URLSearchParams(window.location.search).get("notionAuth") === "1";
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (
         event === "INITIAL_SESSION" ||
@@ -228,7 +229,7 @@ export default function Workspace() {
           setDisplayNameDraft(String(nextUser.user_metadata.full_name ?? nextUser.user_metadata.name ?? ""));
         } else {
           localStorage.removeItem("xstate-active-account");
-          if (localStorage.getItem("xstate-guest-mode") === "true") setGuestAccepted(true);
+          setGuestAccepted(!isAuthHandoffTab && localStorage.getItem("xstate-guest-mode") === "true");
         }
       }
       setAuthLoading(false);

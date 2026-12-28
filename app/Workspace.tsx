@@ -11,7 +11,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "./AuthProvider";
 import { useWorkspaceStore, workspaceDirtyStorageKey } from "@/store/useWorkspaceStore";
-import { applyWorkspaceBackup, archiveWorkspaceBackup, createWorkspaceBackup, hasWorkspaceData, isCurrentWorkspaceBackup, mergeWorkspaceBackups, parseWorkspaceBackup, readWorkspaceRecoveryBackups, removeWorkspaceRecoveryBackup, type WorkspaceBackup, type WorkspaceRecoveryBackup } from "@/utils/workspace-backup";
+import { applyWorkspaceBackup, archiveWorkspaceBackup, createEmptyWorkspaceBackup, createWorkspaceBackup, hasWorkspaceData, mergeWorkspaceBackups, mergeWorkspaceChanges, parseWorkspaceBackup, readWorkspaceRecoveryBackups, removeWorkspaceRecoveryBackup, type WorkspaceBackup, type WorkspaceRecoveryBackup } from "@/utils/workspace-backup";
 import AuthPanel from "./AuthPanel";
 import NoteEditor from "./NoteEditor";
 import { customWallpapers } from "./custom-wallpapers.generated";
@@ -85,7 +85,36 @@ const settingSections = [
 
 type PanelName = "tasks" | "music" | "notes" | "settings" | null;
 type SettingName = (typeof settingSections)[number]["name"];
-type WorkspaceMigration = { userId: string; account: WorkspaceBackup; local: WorkspaceBackup };
+type WorkspaceSyncCheckpoint = { revision: number | null; backup: WorkspaceBackup };
+const workspaceSyncCheckpointPrefix = "xstate-workspace-sync:";
+
+function readWorkspaceSyncCheckpoint(userId: string): WorkspaceSyncCheckpoint | null {
+  const serialized = localStorage.getItem(`${workspaceSyncCheckpointPrefix}${userId}`);
+  if (!serialized) return null;
+  const value: unknown = JSON.parse(serialized);
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("revision" in value) ||
+    !(value.revision === null || (typeof value.revision === "number" && Number.isSafeInteger(value.revision) && value.revision >= 1)) ||
+    !("backup" in value)
+  ) {
+    throw new Error("The local workspace sync checkpoint is invalid.");
+  }
+  return { revision: value.revision, backup: parseWorkspaceBackup(value.backup) };
+}
+
+function writeWorkspaceSyncCheckpoint(userId: string, checkpoint: WorkspaceSyncCheckpoint) {
+  try {
+    localStorage.setItem(`${workspaceSyncCheckpointPrefix}${userId}`, JSON.stringify(checkpoint));
+  } catch (error) {
+    console.error("Could not store the local workspace sync checkpoint.", error);
+  }
+}
+
+function areWorkspaceBackupsEqual(left: WorkspaceBackup, right: WorkspaceBackup) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
 const sceneUrl = (image: string) => {
   if (!image) return "";
   if (image.startsWith("linear-gradient") || image.startsWith("radial-gradient") || image.startsWith("conic-gradient")) return image;
@@ -123,8 +152,8 @@ export default function Workspace() {
   const [authDialogMode, setAuthDialogMode] = useState<"signup" | "login">("signup");
   const [workspaceReadyFor, setWorkspaceReadyFor] = useState<string | null>(null);
   const [workspaceSyncStatus, setWorkspaceSyncStatus] = useState<"connecting" | "connected" | "offline" | "error">("offline");
-  const [pendingMigration, setPendingMigration] = useState<WorkspaceMigration | null>(null);
-  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [workspaceLoadRetry, setWorkspaceLoadRetry] = useState(0);
+  const [workspaceSyncGeneration, setWorkspaceSyncGeneration] = useState(0);
   const [accountError, setAccountError] = useState("");
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [nameEditing, setNameEditing] = useState(false);
@@ -152,8 +181,15 @@ export default function Workspace() {
   const audioRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const gainRef = useRef<GainNode | null>(null);
-  const lastSyncedWorkspaceRef = useRef<string | null>(null);
-  const lastRemoteUpdatedAtRef = useRef<number | null>(null);
+  const lastSyncedWorkspaceRef = useRef<WorkspaceBackup | null>(null);
+  const cloudWorkspaceRevisionRef = useRef<number | null>(null);
+  const activeUserIdRef = useRef<string | undefined>(undefined);
+  const workspaceSyncInProgressRef = useRef(false);
+  const workspaceSyncQueuedRef = useRef(false);
+  const workspaceSyncRetryTimerRef = useRef<number | null>(null);
+  const workspaceLoadRetryTimerRef = useRef<number | null>(null);
+  const workspaceRetryAttemptRef = useRef(0);
+  const workspaceSyncFunctionRef = useRef<() => Promise<void>>(async () => {});
   const tasks = useWorkspaceStore((state) => state.tasks);
   const completedSessions = useWorkspaceStore((state) => state.completedSessions);
   const activeScene = useWorkspaceStore((state) => state.preferences.activeScene);
@@ -174,6 +210,7 @@ export default function Workspace() {
   const currentScene = scenes[activeScene];
   const background = customBackground || sceneUrl(currentScene.image);
   const userId = user?.id;
+  activeUserIdRef.current = userId;
 
   const applyWorkspaceToView = useCallback((backup: WorkspaceBackup) => {
     applyWorkspaceBackup(backup);
@@ -182,45 +219,164 @@ export default function Workspace() {
     setNoteText(new DOMParser().parseFromString(backup.preferences.noteHtml, "text/html").body.textContent ?? "");
   }, [updatePreferences]);
 
-  const receiveWorkspaceUpdate = useCallback((value: unknown, updatedAt?: string) => {
+  const scheduleWorkspaceRetry = useCallback(() => {
+    if (workspaceSyncRetryTimerRef.current !== null) return;
+    workspaceRetryAttemptRef.current += 1;
+    const delay = Math.min(30_000, 1_000 * 2 ** Math.min(workspaceRetryAttemptRef.current - 1, 5));
+    workspaceSyncRetryTimerRef.current = window.setTimeout(() => {
+      workspaceSyncRetryTimerRef.current = null;
+      void workspaceSyncFunctionRef.current();
+    }, delay);
+  }, []);
+
+  const scheduleWorkspaceLoadRetry = useCallback(() => {
+    if (workspaceLoadRetryTimerRef.current !== null) return;
+    workspaceRetryAttemptRef.current += 1;
+    const delay = Math.min(30_000, 1_000 * 2 ** Math.min(workspaceRetryAttemptRef.current - 1, 5));
+    workspaceLoadRetryTimerRef.current = window.setTimeout(() => {
+      workspaceLoadRetryTimerRef.current = null;
+      setWorkspaceLoadRetry((retry) => retry + 1);
+    }, delay);
+  }, []);
+
+  const receiveWorkspaceUpdate = useCallback((value: unknown, revision: number) => {
+    if (activeUserIdRef.current !== userId) return;
+    if (!Number.isSafeInteger(revision) || revision < 1) {
+      throw new Error("The cloud workspace revision is invalid.");
+    }
+    if (cloudWorkspaceRevisionRef.current !== null && revision <= cloudWorkspaceRevisionRef.current) return;
     const backup = parseWorkspaceBackup(value);
-    const signature = JSON.stringify(backup);
     const localBackup = createWorkspaceBackup();
-    const localSignature = JSON.stringify(localBackup);
-    const timestamp = updatedAt ? Date.parse(updatedAt) : null;
-    if (timestamp !== null && Number.isFinite(timestamp) && lastRemoteUpdatedAtRef.current !== null &&
-      timestamp < lastRemoteUpdatedAtRef.current) return;
+    const base = lastSyncedWorkspaceRef.current ?? createEmptyWorkspaceBackup();
+    const reconciliation = mergeWorkspaceChanges(base, localBackup, backup);
+    if (reconciliation.hasConflicts && userId) {
+      setRecoveryBackups(archiveWorkspaceBackup(localBackup, userId));
+    }
 
-    if (signature === localSignature) {
-      lastSyncedWorkspaceRef.current = signature;
+    lastSyncedWorkspaceRef.current = backup;
+    cloudWorkspaceRevisionRef.current = revision;
+    if (userId) writeWorkspaceSyncCheckpoint(userId, { revision, backup });
+    if (!areWorkspaceBackupsEqual(reconciliation.backup, localBackup)) {
+      applyWorkspaceToView(reconciliation.backup);
+    }
+    if (areWorkspaceBackupsEqual(reconciliation.backup, backup)) {
       localStorage.removeItem(workspaceDirtyStorageKey);
-      if (timestamp !== null && Number.isFinite(timestamp)) {
-        lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current ?? timestamp, timestamp);
-      }
-      return;
+    } else {
+      localStorage.setItem(workspaceDirtyStorageKey, "true");
+      setWorkspaceSyncGeneration((generation) => generation + 1);
     }
-
-    if (signature === lastSyncedWorkspaceRef.current) {
-      if (timestamp !== null && Number.isFinite(timestamp)) {
-        lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current ?? timestamp, timestamp);
-      }
-      return;
+    if (userId) {
+      localStorage.setItem("xstate-active-account", userId);
+      localStorage.setItem("xstate-workspace-owner", userId);
     }
-
-    if (userId && lastSyncedWorkspaceRef.current !== null &&
-      localSignature !== lastSyncedWorkspaceRef.current &&
-      (hasWorkspaceData(localBackup) || localStorage.getItem(workspaceDirtyStorageKey) === "true")) {
-      setPendingMigration((current) => current
-        ? { ...current, account: backup }
-        : { userId, account: backup, local: localBackup });
-      return;
-    }
-
-    lastSyncedWorkspaceRef.current = signature;
-    if (timestamp !== null && Number.isFinite(timestamp)) lastRemoteUpdatedAtRef.current = timestamp;
-    applyWorkspaceToView(backup);
+    setWorkspaceSyncStatus("connected");
     setAccountError("");
   }, [applyWorkspaceToView, userId]);
+
+  const syncAccountWorkspace = useCallback(async () => {
+    const accountUserId = userId;
+    if (!accountUserId || workspaceReadyFor !== accountUserId) return;
+    const currentBackup = createWorkspaceBackup();
+    if (lastSyncedWorkspaceRef.current && areWorkspaceBackupsEqual(currentBackup, lastSyncedWorkspaceRef.current)) {
+      localStorage.removeItem(workspaceDirtyStorageKey);
+      return;
+    }
+    if (workspaceSyncInProgressRef.current) {
+      workspaceSyncQueuedRef.current = true;
+      return;
+    }
+
+    workspaceSyncInProgressRef.current = true;
+    setWorkspaceSyncStatus(navigator.onLine ? "connecting" : "offline");
+    let retryOnFailure = false;
+    try {
+      for (let attempt = 0; attempt < 6; attempt += 1) {
+        if (activeUserIdRef.current !== accountUserId) return;
+        const backup = createWorkspaceBackup();
+        const { data, error } = await supabase.rpc("save_user_workspace", {
+          p_data: backup,
+          p_expected_revision: cloudWorkspaceRevisionRef.current,
+        });
+        if (activeUserIdRef.current !== accountUserId) return;
+        if (error) throw error;
+
+        const result = Array.isArray(data) ? data[0] : null;
+        if (
+          !result ||
+          typeof result !== "object" ||
+          !("revision" in result) ||
+          typeof result.revision !== "number" ||
+          !Number.isSafeInteger(result.revision) ||
+          result.revision < 1 ||
+          !("data" in result) ||
+          !("saved" in result) ||
+          typeof result.saved !== "boolean"
+        ) {
+          throw new Error("Supabase returned an invalid workspace save result.");
+        }
+
+        const cloudBackup = parseWorkspaceBackup(result.data);
+        if (result.saved) {
+          cloudWorkspaceRevisionRef.current = result.revision;
+          lastSyncedWorkspaceRef.current = cloudBackup;
+          writeWorkspaceSyncCheckpoint(accountUserId, { revision: result.revision, backup: cloudBackup });
+          localStorage.setItem("xstate-active-account", accountUserId);
+          localStorage.setItem("xstate-workspace-owner", accountUserId);
+          const latestLocal = createWorkspaceBackup();
+          if (areWorkspaceBackupsEqual(latestLocal, backup)) {
+            localStorage.removeItem(workspaceDirtyStorageKey);
+          } else {
+            localStorage.setItem(workspaceDirtyStorageKey, "true");
+            workspaceSyncQueuedRef.current = true;
+          }
+          setAccountError("");
+          setWorkspaceSyncStatus(navigator.onLine ? "connected" : "offline");
+          workspaceRetryAttemptRef.current = 0;
+          if (workspaceSyncRetryTimerRef.current !== null) {
+            window.clearTimeout(workspaceSyncRetryTimerRef.current);
+            workspaceSyncRetryTimerRef.current = null;
+          }
+          return;
+        }
+
+        const localBackup = createWorkspaceBackup();
+        const base = lastSyncedWorkspaceRef.current ?? createEmptyWorkspaceBackup();
+        const reconciliation = mergeWorkspaceChanges(base, localBackup, cloudBackup);
+        if (reconciliation.hasConflicts) {
+          setRecoveryBackups(archiveWorkspaceBackup(localBackup, accountUserId));
+        }
+        cloudWorkspaceRevisionRef.current = result.revision;
+        lastSyncedWorkspaceRef.current = cloudBackup;
+        writeWorkspaceSyncCheckpoint(accountUserId, { revision: result.revision, backup: cloudBackup });
+        if (!areWorkspaceBackupsEqual(reconciliation.backup, localBackup)) {
+          applyWorkspaceToView(reconciliation.backup);
+        }
+        if (areWorkspaceBackupsEqual(reconciliation.backup, cloudBackup)) {
+          localStorage.removeItem(workspaceDirtyStorageKey);
+          setAccountError("");
+          setWorkspaceSyncStatus("connected");
+          return;
+        }
+        localStorage.setItem(workspaceDirtyStorageKey, "true");
+      }
+      throw new Error("The cloud workspace kept changing while it was being saved. Changes remain on this device and will retry.");
+    } catch (error) {
+      if (activeUserIdRef.current !== accountUserId) return;
+      setAccountError(`Could not save account data: ${error instanceof Error ? error.message : "Unknown error"}`);
+      setWorkspaceSyncStatus(navigator.onLine ? "error" : "offline");
+      retryOnFailure = true;
+    } finally {
+      workspaceSyncInProgressRef.current = false;
+      if (workspaceSyncQueuedRef.current) {
+        workspaceSyncQueuedRef.current = false;
+        if (retryOnFailure) scheduleWorkspaceRetry();
+        else window.setTimeout(() => void workspaceSyncFunctionRef.current(), 0);
+      } else if (retryOnFailure) {
+        scheduleWorkspaceRetry();
+      }
+    }
+  }, [applyWorkspaceToView, scheduleWorkspaceRetry, supabase, userId, workspaceReadyFor]);
+  workspaceSyncFunctionRef.current = syncAccountWorkspace;
 
   useEffect(() => {
     const isLegacyHandoffTab = new URLSearchParams(window.location.search).get("notionAuth") === "1";
@@ -251,79 +407,139 @@ export default function Workspace() {
   useEffect(() => {
     if (!userId) {
       setWorkspaceReadyFor(null);
-      setPendingMigration(null);
       setWorkspaceSyncStatus("offline");
       lastSyncedWorkspaceRef.current = null;
-      lastRemoteUpdatedAtRef.current = null;
+      cloudWorkspaceRevisionRef.current = null;
+      if (workspaceSyncRetryTimerRef.current !== null) {
+        window.clearTimeout(workspaceSyncRetryTimerRef.current);
+        workspaceSyncRetryTimerRef.current = null;
+      }
+      if (workspaceLoadRetryTimerRef.current !== null) {
+        window.clearTimeout(workspaceLoadRetryTimerRef.current);
+        workspaceLoadRetryTimerRef.current = null;
+      }
       return;
     }
 
     const accountUserId = userId;
     let cancelled = false;
     setWorkspaceReadyFor(null);
-    setPendingMigration(null);
-    setWorkspaceSyncStatus("connecting");
+    setWorkspaceSyncStatus(navigator.onLine ? "connecting" : "offline");
     lastSyncedWorkspaceRef.current = null;
-    lastRemoteUpdatedAtRef.current = null;
+    cloudWorkspaceRevisionRef.current = null;
     async function loadWorkspace() {
       const { data, error } = await supabase
         .from("user_workspaces")
-        .select("data, updated_at")
+        .select("data, revision")
         .eq("user_id", accountUserId)
         .maybeSingle();
       if (cancelled) return;
       if (error) {
         setAccountError(`Could not load account data: ${error.message}`);
-        setWorkspaceSyncStatus("error");
+        setWorkspaceSyncStatus(navigator.onLine ? "error" : "offline");
+        const owner = localStorage.getItem("xstate-workspace-owner");
+        const localBackup = createWorkspaceBackup();
+        let checkpoint: WorkspaceSyncCheckpoint | null = null;
+        if (owner === accountUserId) {
+          try {
+            checkpoint = readWorkspaceSyncCheckpoint(accountUserId);
+          } catch (checkpointError) {
+            console.error("Could not read the local workspace sync checkpoint.", checkpointError);
+          }
+        } else if (owner && owner !== accountUserId && (hasWorkspaceData(localBackup) || localStorage.getItem(workspaceDirtyStorageKey) === "true")) {
+          setRecoveryBackups(archiveWorkspaceBackup(localBackup, owner));
+          applyWorkspaceToView(createEmptyWorkspaceBackup());
+        }
+        const fallback = owner === accountUserId || !owner
+          ? localBackup
+          : createEmptyWorkspaceBackup();
+        lastSyncedWorkspaceRef.current = checkpoint?.backup ?? createEmptyWorkspaceBackup();
+        cloudWorkspaceRevisionRef.current = checkpoint?.revision ?? null;
+        if (!areWorkspaceBackupsEqual(fallback, lastSyncedWorkspaceRef.current)) {
+          localStorage.setItem(workspaceDirtyStorageKey, "true");
+        }
+        setWorkspaceReadyFor(accountUserId);
+        scheduleWorkspaceLoadRetry();
         return;
       }
 
       try {
-        let backup;
-        let updatedAt = data?.updated_at;
-        let needsBackupUpgrade = false;
-        if (data) {
-          const accountBackup = parseWorkspaceBackup(data.data);
-          const localBackup = createWorkspaceBackup();
-          const localDiffersFromCloud = JSON.stringify(localBackup) !== JSON.stringify(accountBackup);
-          const samePreviouslyActiveAccount = localStorage.getItem("xstate-active-account") === accountUserId;
-          const hasPendingLocalChanges = localStorage.getItem(workspaceDirtyStorageKey) === "true";
-          if (localDiffersFromCloud && (hasWorkspaceData(localBackup) || samePreviouslyActiveAccount || hasPendingLocalChanges)) {
-            setPendingMigration({ userId: accountUserId, account: accountBackup, local: localBackup });
-            return;
-          }
-          backup = accountBackup;
-          needsBackupUpgrade = !isCurrentWorkspaceBackup(data.data);
-        } else {
-          backup = createWorkspaceBackup();
-          const { data: saved, error: saveError } = await supabase
-            .from("user_workspaces")
-            .upsert({ user_id: accountUserId, data: backup }, { onConflict: "user_id" })
-            .select("updated_at")
-            .single();
-          if (saveError) throw saveError;
-          updatedAt = saved.updated_at;
-          localStorage.removeItem(workspaceDirtyStorageKey);
+        const cloudBackup = data ? parseWorkspaceBackup(data.data) : createEmptyWorkspaceBackup();
+        const cloudRevision = data ? Number(data.revision) : null;
+        if (cloudRevision !== null && (!Number.isSafeInteger(cloudRevision) || cloudRevision < 1)) {
+          throw new Error("The cloud workspace revision is invalid.");
         }
         if (cancelled) return;
+
+        const localBackup = createWorkspaceBackup();
+        const owner = localStorage.getItem("xstate-workspace-owner");
+        const hasPendingLocalChanges = localStorage.getItem(workspaceDirtyStorageKey) === "true";
+        let checkpoint: WorkspaceSyncCheckpoint | null = null;
+        if (owner === accountUserId) {
+          try {
+            checkpoint = readWorkspaceSyncCheckpoint(accountUserId);
+          } catch (checkpointError) {
+            console.error("Could not read the local workspace sync checkpoint.", checkpointError);
+          }
+        }
+
+        let backup = cloudBackup;
+        let hasLocalChanges = false;
+        let mergeBase = cloudBackup;
+        if (owner === accountUserId) {
+          mergeBase = checkpoint?.backup ?? cloudBackup;
+          hasLocalChanges = hasPendingLocalChanges ||
+            (checkpoint !== null && !areWorkspaceBackupsEqual(localBackup, checkpoint.backup));
+        } else if (!owner) {
+          mergeBase = createEmptyWorkspaceBackup();
+          hasLocalChanges = hasPendingLocalChanges || hasWorkspaceData(localBackup);
+        } else if (owner !== accountUserId && (hasPendingLocalChanges || hasWorkspaceData(localBackup))) {
+          setRecoveryBackups(archiveWorkspaceBackup(localBackup, owner));
+        }
+
+        if (hasLocalChanges) {
+          const reconciliation = mergeWorkspaceChanges(mergeBase, localBackup, cloudBackup);
+          backup = reconciliation.backup;
+          if (reconciliation.hasConflicts) {
+            setRecoveryBackups(archiveWorkspaceBackup(localBackup, owner));
+          }
+        }
+
+        lastSyncedWorkspaceRef.current = cloudBackup;
+        cloudWorkspaceRevisionRef.current = cloudRevision;
+        writeWorkspaceSyncCheckpoint(accountUserId, { revision: cloudRevision, backup: cloudBackup });
         applyWorkspaceToView(backup);
         localStorage.setItem("xstate-active-account", accountUserId);
         localStorage.setItem("xstate-workspace-owner", accountUserId);
-        localStorage.removeItem(workspaceDirtyStorageKey);
-        lastSyncedWorkspaceRef.current = needsBackupUpgrade ? null : JSON.stringify(backup);
-        const parsedUpdatedAt = updatedAt ? Date.parse(updatedAt) : null;
-        lastRemoteUpdatedAtRef.current = parsedUpdatedAt !== null && Number.isFinite(parsedUpdatedAt) ? parsedUpdatedAt : null;
+        if (areWorkspaceBackupsEqual(backup, cloudBackup)) {
+          localStorage.removeItem(workspaceDirtyStorageKey);
+        } else {
+          localStorage.setItem(workspaceDirtyStorageKey, "true");
+          setWorkspaceSyncGeneration((generation) => generation + 1);
+        }
         setAccountError("");
         setWorkspaceReadyFor(accountUserId);
+        workspaceRetryAttemptRef.current = 0;
+        if (workspaceLoadRetryTimerRef.current !== null) {
+          window.clearTimeout(workspaceLoadRetryTimerRef.current);
+          workspaceLoadRetryTimerRef.current = null;
+        }
       } catch (loadError) {
         setAccountError(`Could not prepare account data: ${loadError instanceof Error ? loadError.message : "Unknown error"}`);
         setWorkspaceSyncStatus("error");
+        scheduleWorkspaceLoadRetry();
       }
     }
 
     void loadWorkspace();
-    return () => { cancelled = true; };
-  }, [supabase, userId, applyWorkspaceToView]);
+    return () => {
+      cancelled = true;
+      if (workspaceLoadRetryTimerRef.current !== null) {
+        window.clearTimeout(workspaceLoadRetryTimerRef.current);
+        workspaceLoadRetryTimerRef.current = null;
+      }
+    };
+  }, [applyWorkspaceToView, scheduleWorkspaceLoadRetry, supabase, userId, workspaceLoadRetry]);
 
   useEffect(() => {
     if (!userId || workspaceReadyFor !== userId) return;
@@ -337,30 +553,38 @@ export default function Workspace() {
         table: "user_workspaces",
         filter: `user_id=eq.${accountUserId}`,
       }, (payload) => {
+        if (activeUserIdRef.current !== accountUserId) return;
         if (payload.eventType === "DELETE") return;
-        const row = payload.new as { data: unknown; updated_at?: string };
+        const row = payload.new as { data: unknown; revision?: number };
         try {
-          receiveWorkspaceUpdate(row.data, row.updated_at);
+          receiveWorkspaceUpdate(row.data, Number(row.revision));
         } catch (error) {
           setAccountError(`Could not apply a workspace update: ${error instanceof Error ? error.message : "Unknown error"}`);
           setWorkspaceSyncStatus("error");
         }
       })
       .subscribe((status) => {
+        if (activeUserIdRef.current !== accountUserId) return;
         if (status === "SUBSCRIBED") {
           setWorkspaceSyncStatus("connected");
+          workspaceRetryAttemptRef.current = 0;
+          if (workspaceLoadRetryTimerRef.current !== null) {
+            window.clearTimeout(workspaceLoadRetryTimerRef.current);
+            workspaceLoadRetryTimerRef.current = null;
+          }
           void supabase
             .from("user_workspaces")
-            .select("data, updated_at")
+            .select("data, revision")
             .eq("user_id", accountUserId)
             .maybeSingle()
             .then(({ data, error }) => {
+              if (activeUserIdRef.current !== accountUserId) return;
               if (error) {
                 setAccountError(`Could not refresh account data: ${error.message}`);
                 setWorkspaceSyncStatus("error");
               } else if (data) {
                 try {
-                  receiveWorkspaceUpdate(data.data, data.updated_at);
+                  receiveWorkspaceUpdate(data.data, Number(data.revision));
                 } catch (updateError) {
                   setAccountError(`Could not apply a workspace update: ${updateError instanceof Error ? updateError.message : "Unknown error"}`);
                   setWorkspaceSyncStatus("error");
@@ -368,8 +592,9 @@ export default function Workspace() {
               }
             });
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setWorkspaceSyncStatus("error");
+          setWorkspaceSyncStatus(navigator.onLine ? "error" : "offline");
           setAccountError("Live workspace sync is unavailable. Check your connection and Supabase Realtime settings.");
+          scheduleWorkspaceLoadRetry();
         }
       });
 
@@ -377,40 +602,35 @@ export default function Workspace() {
       setWorkspaceSyncStatus("offline");
       void supabase.removeChannel(channel);
     };
-  }, [supabase, userId, workspaceReadyFor, receiveWorkspaceUpdate]);
+  }, [supabase, userId, workspaceReadyFor, workspaceLoadRetry, receiveWorkspaceUpdate, scheduleWorkspaceLoadRetry]);
 
   useEffect(() => {
-    if (!userId || workspaceReadyFor !== userId || pendingMigration) return;
+    if (!userId || workspaceReadyFor !== userId) return;
     const backup = createWorkspaceBackup();
-    const signature = JSON.stringify(backup);
-    if (signature === lastSyncedWorkspaceRef.current) return;
-
-    const timeout = window.setTimeout(() => {
-      void supabase
-        .from("user_workspaces")
-        .upsert({ user_id: userId, data: backup }, { onConflict: "user_id" })
-        .select("updated_at")
-        .single()
-        .then(({ data, error }) => {
-          if (error) {
-            setAccountError(`Could not save account data: ${error.message}`);
-            setWorkspaceSyncStatus("error");
-            return;
-          }
-          lastSyncedWorkspaceRef.current = signature;
-          if (JSON.stringify(createWorkspaceBackup()) === signature) {
-            localStorage.removeItem(workspaceDirtyStorageKey);
-            localStorage.setItem("xstate-workspace-owner", userId);
-          }
-          const updatedAt = Date.parse(data.updated_at);
-          if (Number.isFinite(updatedAt)) {
-            lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current ?? updatedAt, updatedAt);
-          }
-          setAccountError("");
-        });
-    }, 700);
+    if (lastSyncedWorkspaceRef.current && areWorkspaceBackupsEqual(backup, lastSyncedWorkspaceRef.current)) return;
+    const timeout = window.setTimeout(() => void workspaceSyncFunctionRef.current(), 500);
     return () => window.clearTimeout(timeout);
-  }, [supabase, userId, workspaceReadyFor, pendingMigration, tasks, completedSessions, preferences]);
+  }, [userId, workspaceReadyFor, workspaceSyncGeneration, tasks, completedSessions, preferences]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      workspaceRetryAttemptRef.current = 0;
+      if (workspaceLoadRetryTimerRef.current !== null) {
+        window.clearTimeout(workspaceLoadRetryTimerRef.current);
+        workspaceLoadRetryTimerRef.current = null;
+      }
+      if (userId) {
+        setWorkspaceLoadRetry((retry) => retry + 1);
+      }
+    };
+    const onOffline = () => setWorkspaceSyncStatus("offline");
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [userId, workspaceReadyFor]);
 
   useEffect(() => {
     const tick = () => setClock(new Date());
@@ -465,42 +685,6 @@ export default function Workspace() {
     setGuestAccepted(true);
   }
 
-  async function chooseWorkspaceMigration(mergeLocal: boolean) {
-    if (!pendingMigration || pendingMigration.userId !== userId) return;
-    setMigrationBusy(true);
-    setAccountError("");
-    try {
-      const backup = mergeLocal
-        ? mergeWorkspaceBackups(pendingMigration.account, pendingMigration.local)
-        : pendingMigration.account;
-      if (!mergeLocal) {
-        const sourceUserId = localStorage.getItem("xstate-workspace-owner");
-        setRecoveryBackups(archiveWorkspaceBackup(pendingMigration.local, sourceUserId));
-      }
-      const { data, error } = await supabase
-        .from("user_workspaces")
-        .upsert({ user_id: pendingMigration.userId, data: backup }, { onConflict: "user_id" })
-        .select("updated_at")
-        .single();
-      if (error) throw error;
-
-      applyWorkspaceToView(backup);
-      localStorage.setItem("xstate-active-account", pendingMigration.userId);
-      localStorage.setItem("xstate-workspace-owner", pendingMigration.userId);
-      localStorage.removeItem(workspaceDirtyStorageKey);
-      lastSyncedWorkspaceRef.current = JSON.stringify(backup);
-      const updatedAt = Date.parse(data.updated_at);
-      lastRemoteUpdatedAtRef.current = Number.isFinite(updatedAt) ? updatedAt : null;
-      localStorage.setItem("xstate-workspace-owner", userId);
-      setWorkspaceReadyFor(pendingMigration.userId);
-      setPendingMigration(null);
-    } catch (error) {
-      setAccountError(`Could not resolve workspace data: ${error instanceof Error ? error.message : "Unknown error"}`);
-    } finally {
-      setMigrationBusy(false);
-    }
-  }
-
   async function restoreRecoveryBackup(archive: WorkspaceRecoveryBackup) {
     if (userId && workspaceReadyFor !== userId) return;
     if (archive.sourceUserId && userId && archive.sourceUserId !== userId &&
@@ -510,21 +694,11 @@ export default function Workspace() {
     setAccountError("");
     try {
       const backup = mergeWorkspaceBackups(createWorkspaceBackup(), archive.backup);
-      if (userId) {
-        const { data, error } = await supabase
-          .from("user_workspaces")
-          .upsert({ user_id: userId, data: backup }, { onConflict: "user_id" })
-          .select("updated_at")
-          .single();
-        if (error) throw error;
-        lastSyncedWorkspaceRef.current = JSON.stringify(backup);
-        const updatedAt = Date.parse(data.updated_at);
-        lastRemoteUpdatedAtRef.current = Number.isFinite(updatedAt) ? updatedAt : null;
-      }
+      localStorage.setItem(workspaceDirtyStorageKey, "true");
       applyWorkspaceToView(backup);
       removeWorkspaceRecoveryBackup(archive.id);
       setRecoveryBackups(readWorkspaceRecoveryBackups());
-      localStorage.removeItem(workspaceDirtyStorageKey);
+      if (userId) setWorkspaceSyncGeneration((generation) => generation + 1);
       setAccountError("");
     } catch (error) {
       setAccountError(`Could not restore saved workspace data: ${error instanceof Error ? error.message : "Unknown error"}`);
@@ -918,16 +1092,6 @@ export default function Workspace() {
         </motion.aside>}
       </AnimatePresence>
       {panel && <button className="panel-scrim" aria-label="Close panel" onClick={() => setPanel(null)} />}
-      {pendingMigration && <div className="account-migration-overlay">
-        <section className="account-migration-card" role="dialog" aria-modal="true" aria-labelledby="account-migration-title">
-          <span className="settings-kicker">WORKSPACE DATA</span>
-          <h2 id="account-migration-title">This device has local data</h2>
-          <p>Choose whether to merge this device’s tasks, notes, and preferences into your account, or use the workspace already saved there.</p>
-          {accountError && <p className="account-error" role="alert">{accountError}</p>}
-          <button className="auth-submit" disabled={migrationBusy} onClick={() => void chooseWorkspaceMigration(true)}>{migrationBusy ? "SAVING…" : "MERGE LOCAL DATA"}</button>
-          <button className="account-migration-secondary" disabled={migrationBusy} onClick={() => void chooseWorkspaceMigration(false)}>USE ACCOUNT DATA</button>
-        </section>
-      </div>}
       {authDialogOpen && !user && <AuthPanel variant="dialog" initialMode={authDialogMode} onClose={() => setAuthDialogOpen(false)} />}
     </main>
     </MotionConfig>

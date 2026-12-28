@@ -18,6 +18,8 @@ export type WorkspacePreferences = {
   breakMinutes: number;
 };
 
+export type WorkspaceSessionCounters = Record<string, number>;
+
 export const defaultWorkspacePreferences: WorkspacePreferences = {
   greetingName: "there",
   noteHtml: "",
@@ -40,6 +42,7 @@ function markWorkspaceDirty() {
 type WorkspaceState = {
   tasks: WorkspaceTask[];
   completedSessions: number;
+  sessionCounters: WorkspaceSessionCounters;
   preferences: WorkspacePreferences;
   addTask: (title: string) => void;
   toggleTask: (id: string) => void;
@@ -47,6 +50,17 @@ type WorkspaceState = {
   completeSession: () => void;
   updatePreferences: (preferences: Partial<WorkspacePreferences>) => void;
 };
+
+const sessionCounterDeviceKey = "xstate-session-counter-device";
+
+function getSessionCounterDeviceId() {
+  let deviceId = window.sessionStorage.getItem(sessionCounterDeviceKey);
+  if (!deviceId) {
+    deviceId = crypto.randomUUID();
+    window.sessionStorage.setItem(sessionCounterDeviceKey, deviceId);
+  }
+  return deviceId;
+}
 
 function readLegacyPreferences(): WorkspacePreferences {
   if (typeof window === "undefined") return { ...defaultWorkspacePreferences };
@@ -79,6 +93,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     (set) => ({
       tasks: [],
       completedSessions: 0,
+      sessionCounters: {},
       preferences: readLegacyPreferences(),
       addTask: (title) => {
         markWorkspaceDirty();
@@ -99,8 +114,18 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         set((state) => ({ tasks: state.tasks.filter((task) => task.id !== id) }));
       },
       completeSession: () => {
+        const deviceId = getSessionCounterDeviceId();
         markWorkspaceDirty();
-        set((state) => ({ completedSessions: state.completedSessions + 1 }));
+        set((state) => {
+          const sessionCounters = {
+            ...state.sessionCounters,
+            [deviceId]: (state.sessionCounters[deviceId] ?? 0) + 1,
+          };
+          return {
+            completedSessions: state.completedSessions + 1,
+            sessionCounters,
+          };
+        });
       },
       updatePreferences: (preferences) => {
         markWorkspaceDirty();
@@ -109,7 +134,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     }),
     {
       name: "xstate-workspace",
-      version: 2,
+      version: 3,
       migrate: (persistedState) => {
         const persisted = persistedState && typeof persistedState === "object"
           ? persistedState as Partial<WorkspaceState>
@@ -119,9 +144,16 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           persisted.completedSessions >= 0
           ? persisted.completedSessions
           : 0;
+        const sessionCounters = persisted.sessionCounters && typeof persisted.sessionCounters === "object" &&
+          !Array.isArray(persisted.sessionCounters)
+          ? Object.fromEntries(Object.entries(persisted.sessionCounters).filter(([, count]) =>
+            typeof count === "number" && Number.isSafeInteger(count) && count >= 0,
+          )) as WorkspaceSessionCounters
+          : {};
         return {
           tasks: Array.isArray(persisted.tasks) ? persisted.tasks : [],
           completedSessions,
+          sessionCounters,
           preferences: {
             ...readLegacyPreferences(),
             ...(persisted.preferences ?? {}),

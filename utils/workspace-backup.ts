@@ -1,14 +1,16 @@
 import {
   defaultWorkspacePreferences,
   useWorkspaceStore,
+  type WorkspaceSessionCounters,
   type WorkspacePreferences,
   type WorkspaceTask,
 } from "@/store/useWorkspaceStore";
 
 export type WorkspaceBackup = {
-  version: 2;
+  version: 3;
   tasks: WorkspaceTask[];
   completedSessions: number;
+  sessionCounters: WorkspaceSessionCounters;
   preferences: WorkspacePreferences;
 };
 
@@ -51,6 +53,37 @@ function parseCompletedSessions(value: unknown): number {
   return value;
 }
 
+function parseSessionCounters(value: unknown): WorkspaceSessionCounters {
+  if (!isRecord(value) || !Object.values(value).every((count) =>
+    typeof count === "number" && Number.isSafeInteger(count) && count >= 0,
+  )) {
+    throw new Error("The saved workspace session counters have an invalid format.");
+  }
+  return value as WorkspaceSessionCounters;
+}
+
+function sessionCounterTotal(counters: WorkspaceSessionCounters) {
+  return Object.values(counters).reduce((total, count) => total + count, 0);
+}
+
+function mergeSessionCounts(backups: WorkspaceBackup[]) {
+  const sessionCounters: WorkspaceSessionCounters = {};
+  let legacyCompletedSessions = 0;
+  for (const backup of backups) {
+    legacyCompletedSessions = Math.max(
+      legacyCompletedSessions,
+      backup.completedSessions - sessionCounterTotal(backup.sessionCounters),
+    );
+    for (const [deviceId, count] of Object.entries(backup.sessionCounters)) {
+      sessionCounters[deviceId] = Math.max(sessionCounters[deviceId] ?? 0, count);
+    }
+  }
+  return {
+    sessionCounters,
+    completedSessions: legacyCompletedSessions + sessionCounterTotal(sessionCounters),
+  };
+}
+
 function parseLegacyBackup(value: Record<string, unknown>): WorkspaceBackup {
   if (!isRecord(value.local) || !Object.values(value.local).every((item) => item === undefined || typeof item === "string")) {
     throw new Error("The saved workspace settings have an invalid format.");
@@ -63,9 +96,10 @@ function parseLegacyBackup(value: Record<string, unknown>): WorkspaceBackup {
   const showGreeting = local["xstate-show-greeting"];
 
   return {
-    version: 2,
+    version: 3,
     tasks: parseTasks(value.tasks),
     completedSessions: parseCompletedSessions(value.completedSessions),
+    sessionCounters: {},
     preferences: {
       greetingName: local["xstate-name"] ?? defaultWorkspacePreferences.greetingName,
       noteHtml: local["xstate-note"] ?? defaultWorkspacePreferences.noteHtml,
@@ -123,28 +157,49 @@ function parsePreferences(value: unknown): WorkspacePreferences {
 export function createWorkspaceBackup(): WorkspaceBackup {
   const state = useWorkspaceStore.getState();
   return {
-    version: 2,
+    version: 3,
     tasks: state.tasks,
     completedSessions: state.completedSessions,
+    sessionCounters: state.sessionCounters,
     preferences: { ...state.preferences },
+  };
+}
+
+export function createEmptyWorkspaceBackup(): WorkspaceBackup {
+  return {
+    version: 3,
+    tasks: [],
+    completedSessions: 0,
+    sessionCounters: {},
+    preferences: { ...defaultWorkspacePreferences },
   };
 }
 
 export function parseWorkspaceBackup(value: unknown): WorkspaceBackup {
   if (!isRecord(value)) throw new Error("The saved workspace data has an invalid format.");
   if (value.version === 1) return parseLegacyBackup(value);
-  if (value.version !== 2) throw new Error("This workspace backup version is not supported.");
+  if (value.version !== 2 && value.version !== 3) throw new Error("This workspace backup version is not supported.");
 
+  const sessionCounters = value.version === 3 ? parseSessionCounters(value.sessionCounters) : {};
+  const completedSessions = parseCompletedSessions(value.completedSessions);
+  const mergedSessionCounts = mergeSessionCounts([{
+    version: 3,
+    tasks: [],
+    completedSessions,
+    sessionCounters,
+    preferences: { ...defaultWorkspacePreferences },
+  }]);
   return {
-    version: 2,
+    version: 3,
     tasks: parseTasks(value.tasks),
-    completedSessions: parseCompletedSessions(value.completedSessions),
+    completedSessions: value.version === 3 ? mergedSessionCounts.completedSessions : completedSessions,
+    sessionCounters,
     preferences: parsePreferences(value.preferences),
   };
 }
 
 export function isCurrentWorkspaceBackup(value: unknown): boolean {
-  return isRecord(value) && value.version === 2;
+  return isRecord(value) && value.version === 3;
 }
 
 export function readWorkspaceRecoveryBackups(): WorkspaceRecoveryBackup[] {
@@ -168,11 +223,17 @@ export function readWorkspaceRecoveryBackups(): WorkspaceRecoveryBackup[] {
 
 export function archiveWorkspaceBackup(backup: WorkspaceBackup, sourceUserId: string | null) {
   const archives = readWorkspaceRecoveryBackups();
+  const snapshot = parseWorkspaceBackup(backup);
+  const existing = archives.find((archive) =>
+    archive.sourceUserId === sourceUserId && sameValue(archive.backup, snapshot),
+  );
+  if (existing) return archives;
+
   const archive = {
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
     sourceUserId,
-    backup: parseWorkspaceBackup(backup),
+    backup: snapshot,
   };
   const nextArchives = [...archives, archive];
   localStorage.setItem(recoveryStorageKey, JSON.stringify(nextArchives));
@@ -205,10 +266,66 @@ export function mergeWorkspaceBackups(account: WorkspaceBackup, local: Workspace
   if (local.preferences.focusMinutes !== defaultWorkspacePreferences.focusMinutes) preferences.focusMinutes = local.preferences.focusMinutes;
   if (local.preferences.breakMinutes !== defaultWorkspacePreferences.breakMinutes) preferences.breakMinutes = local.preferences.breakMinutes;
   return {
-    version: 2,
+    version: 3,
     tasks: [...tasks.values()],
-    completedSessions: Math.max(account.completedSessions, local.completedSessions),
+    ...mergeSessionCounts([account, local]),
     preferences,
+  };
+}
+
+function sameValue(left: unknown, right: unknown) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export function mergeWorkspaceChanges(
+  base: WorkspaceBackup,
+  local: WorkspaceBackup,
+  cloud: WorkspaceBackup,
+): { backup: WorkspaceBackup; hasConflicts: boolean } {
+  const tasks = new Map(cloud.tasks.map((task) => [task.id, task]));
+  const baseTasks = new Map(base.tasks.map((task) => [task.id, task]));
+  const localTasks = new Map(local.tasks.map((task) => [task.id, task]));
+  const taskIds = new Set([...baseTasks.keys(), ...localTasks.keys()]);
+  let hasConflicts = false;
+
+  for (const id of taskIds) {
+    const baseTask = baseTasks.get(id);
+    const localTask = localTasks.get(id);
+    if (sameValue(baseTask, localTask)) continue;
+    const cloudTask = tasks.get(id);
+    if (sameValue(cloudTask, baseTask)) {
+      if (localTask) tasks.set(id, localTask);
+      else tasks.delete(id);
+    } else if (!sameValue(cloudTask, localTask)) {
+      hasConflicts = true;
+    }
+  }
+
+  let preferences = { ...cloud.preferences };
+  for (const key of Object.keys(local.preferences) as (keyof WorkspacePreferences)[]) {
+    if (sameValue(local.preferences[key], base.preferences[key])) continue;
+    if (sameValue(cloud.preferences[key], base.preferences[key])) {
+      preferences = { ...preferences, [key]: local.preferences[key] };
+    } else if (!sameValue(cloud.preferences[key], local.preferences[key])) {
+      hasConflicts = true;
+    }
+  }
+
+  const sessionCounts = mergeSessionCounts([local, cloud]);
+  const localLegacySessions = local.completedSessions - sessionCounterTotal(local.sessionCounters);
+  const baseLegacySessions = base.completedSessions - sessionCounterTotal(base.sessionCounters);
+  if (localLegacySessions !== baseLegacySessions && localLegacySessions < cloud.completedSessions - sessionCounterTotal(cloud.sessionCounters)) {
+    hasConflicts = true;
+  }
+
+  return {
+    backup: {
+      version: 3,
+      tasks: [...tasks.values()],
+      ...sessionCounts,
+      preferences,
+    },
+    hasConflicts,
   };
 }
 
@@ -216,6 +333,7 @@ export function applyWorkspaceBackup(backup: WorkspaceBackup) {
   useWorkspaceStore.setState({
     tasks: backup.tasks,
     completedSessions: backup.completedSessions,
+    sessionCounters: backup.sessionCounters,
     preferences: backup.preferences,
   });
 }

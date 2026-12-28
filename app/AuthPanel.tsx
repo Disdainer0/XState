@@ -30,6 +30,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
   const handoffNonce = useRef<string | null>(null);
   const completedHandoffNonce = useRef<string | null>(null);
   const handoffInProgress = useRef(false);
+  const oauthStarted = useRef(false);
 
   useEffect(() => {
     function receiveAuthSession(event: MessageEvent<unknown>) {
@@ -45,6 +46,8 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       ) return;
 
       const nonce = event.data.nonce;
+      const accessToken = event.data.accessToken;
+      const refreshToken = event.data.refreshToken;
       if (nonce === completedHandoffNonce.current) {
         acknowledgeHandoff(event, nonce);
         return;
@@ -54,32 +57,45 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       handoffInProgress.current = true;
       setError("");
       setBusy(true);
-      void supabase.auth.setSession({
-        access_token: event.data.accessToken,
-        refresh_token: event.data.refreshToken,
-      }).then(({ error: authError }) => {
-        if (authError) {
-          setError(authError.message);
-          return;
+      void (async () => {
+        try {
+          const { error: authError } = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+          if (authError) throw authError;
+
+          const { data, error: sessionError } = await supabase.auth.getSession();
+          if (sessionError) throw sessionError;
+          if (!data.session) throw new Error("The signed-in session could not be restored in this embed.");
+
+          completedHandoffNonce.current = nonce;
+          handoffNonce.current = null;
+          acknowledgeHandoff(event, nonce);
+        } catch (authError) {
+          setError(authError instanceof Error ? authError.message : "Could not return the signed-in session to Notion.");
+        } finally {
+          handoffInProgress.current = false;
+          setBusy(false);
         }
-        completedHandoffNonce.current = nonce;
-        handoffNonce.current = null;
-        acknowledgeHandoff(event, nonce);
-      }).catch((authError: unknown) => {
-        setError(authError instanceof Error ? authError.message : "Could not return the signed-in session to Notion.");
-      }).finally(() => {
-        handoffInProgress.current = false;
-        setBusy(false);
-      });
+      })();
     }
 
     window.addEventListener("message", receiveAuthSession);
+    function resetOAuthAttempt() {
+      oauthStarted.current = false;
+      setBusy(false);
+    }
+    window.addEventListener("pageshow", resetOAuthAttempt);
     const embedded = window.self !== window.top;
     setIsEmbedded(embedded);
     const search = new URLSearchParams(window.location.search);
     setIsHandoffTab(search.get("notionAuth") === "1");
     if (embedded) prepareStandaloneLink();
-    return () => window.removeEventListener("message", receiveAuthSession);
+    return () => {
+      window.removeEventListener("message", receiveAuthSession);
+      window.removeEventListener("pageshow", resetOAuthAttempt);
+    };
   }, [supabase]);
 
   function acknowledgeHandoff(event: MessageEvent<unknown>, nonce: string) {
@@ -91,9 +107,11 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
     if (handoffNonce.current) return;
     const nonce = crypto.randomUUID();
     handoffNonce.current = nonce;
-    const standalone = new URL("/", window.location.origin);
+    const standalone = new URL(`${window.location.pathname}${window.location.search}`, window.location.origin);
+    standalone.hash = window.location.hash;
     standalone.searchParams.set("notionAuth", "1");
     standalone.searchParams.set("handoffNonce", nonce);
+    standalone.searchParams.set("returnTo", `${window.location.pathname}${window.location.search}${window.location.hash}`);
     setStandaloneUrl(standalone.toString());
   }
 
@@ -157,19 +175,32 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       prepareStandaloneLink();
       return;
     }
+    if (oauthStarted.current) return;
 
+    oauthStarted.current = true;
     setBusy(true);
     try {
+      const search = new URLSearchParams(window.location.search);
       const externalHandoffNonce = getHandoffNonce();
+      const returnTo = search.get("returnTo");
+      const handoff = new URL("/auth/handoff", window.location.origin);
+      if (externalHandoffNonce) handoff.searchParams.set("nonce", externalHandoffNonce);
+      if (returnTo?.startsWith("/")) {
+        const returnUrl = new URL(returnTo, window.location.origin);
+        if (returnUrl.origin === window.location.origin) {
+          handoff.searchParams.set("returnTo", `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`);
+        }
+      }
       const { error: authError } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: authCallbackUrl(externalHandoffNonce ? `/auth/handoff?nonce=${externalHandoffNonce}` : "/"),
+          redirectTo: authCallbackUrl(externalHandoffNonce ? `${handoff.pathname}${handoff.search}` : "/"),
           queryParams: { prompt: "select_account" },
         },
       });
       if (authError) throw authError;
     } catch (authError) {
+      oauthStarted.current = false;
       setError(authError instanceof Error ? authError.message : "Google sign in failed. Please try again.");
       setBusy(false);
     }

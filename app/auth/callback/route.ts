@@ -5,8 +5,9 @@ export async function GET(request: NextRequest) {
   const code = request.nextUrl.searchParams.get("code");
   const popup = request.nextUrl.searchParams.get("popup") === "1";
   const requestedPath = request.nextUrl.searchParams.get("next") ?? "/";
-  const nextPath = requestedPath.startsWith("/") && !requestedPath.startsWith("//")
-    ? requestedPath
+  const requestedUrl = new URL(requestedPath, request.url);
+  const nextPath = requestedPath.startsWith("/") && requestedUrl.origin === request.nextUrl.origin
+    ? `${requestedUrl.pathname}${requestedUrl.search}${requestedUrl.hash}`
     : "/";
 
   if (!code) {
@@ -20,8 +21,13 @@ export async function GET(request: NextRequest) {
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.exchangeCodeForSession(code);
-  if (error) {
+  const { data: exchanged, error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
+  if (exchangeError || !exchanged.session) {
+    return NextResponse.redirect(new URL("/auth/callback-failed", request.url));
+  }
+
+  const { data: current, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError || !current.session) {
     return NextResponse.redirect(new URL("/auth/callback-failed", request.url));
   }
 

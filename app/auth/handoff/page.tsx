@@ -10,7 +10,16 @@ export default function AuthHandoffPage() {
   const [status, setStatus] = useState("Returning your signed-in session to Notion…");
 
   useEffect(() => {
-    const nonce = new URLSearchParams(window.location.search).get("nonce");
+    const search = new URLSearchParams(window.location.search);
+    const nonce = search.get("nonce");
+    const requestedReturnTo = search.get("returnTo");
+    let returnTo = "/";
+    if (requestedReturnTo?.startsWith("/")) {
+      const returnUrl = new URL(requestedReturnTo, window.location.origin);
+      if (returnUrl.origin === window.location.origin) {
+        returnTo = `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`;
+      }
+    }
     if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) {
       setStatus("Sign in succeeded in this browser tab. Return to Notion and open XState sign in again to connect it.");
       return;
@@ -36,9 +45,12 @@ export default function AuthHandoffPage() {
       setStatus("Signed in. Connecting this session to the Notion embed…");
       stopHandoff = sendSessionToOpener(window.opener!, nonce, data.session, (delivered) => {
         if (!cancelled) {
-          setStatus(delivered
-            ? "You’re signed in. Return to Notion; the embedded workspace is now connected."
-            : "Sign in worked, but Notion did not confirm the connection. Keep this tab open and reopen the XState link from Notion.");
+          if (delivered) {
+            setStatus("You’re signed in. Return to Notion; the embedded workspace is now connected.");
+            window.setTimeout(() => window.location.replace(returnTo), 700);
+          } else {
+            setStatus("Sign in worked, but Notion did not confirm the connection. Keep this tab open and reopen the XState link from Notion.");
+          }
         }
       });
     }).catch((error: unknown) => {

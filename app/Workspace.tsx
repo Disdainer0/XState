@@ -210,27 +210,27 @@ export default function Workspace() {
   }, [applyWorkspaceToView]);
 
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      const nextUser = session?.user ?? null;
-      setUser(nextUser);
-      if (nextUser) {
-        localStorage.removeItem("xstate-guest-mode");
-        setGuestAccepted(false);
-        setAuthDialogOpen(false);
-        setDisplayNameDraft(String(nextUser.user_metadata.full_name ?? nextUser.user_metadata.name ?? ""));
-      } else {
-        localStorage.removeItem("xstate-active-account");
-        if (localStorage.getItem("xstate-guest-mode") === "true") setGuestAccepted(true);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      if (
+        event === "INITIAL_SESSION" ||
+        event === "SIGNED_IN" ||
+        event === "SIGNED_OUT" ||
+        event === "TOKEN_REFRESHED" ||
+        event === "USER_UPDATED" ||
+        event === "PASSWORD_RECOVERY"
+      ) {
+        const nextUser = session?.user ?? null;
+        setUser(nextUser);
+        if (nextUser) {
+          localStorage.removeItem("xstate-guest-mode");
+          setGuestAccepted(false);
+          setAuthDialogOpen(false);
+          setDisplayNameDraft(String(nextUser.user_metadata.full_name ?? nextUser.user_metadata.name ?? ""));
+        } else {
+          localStorage.removeItem("xstate-active-account");
+          if (localStorage.getItem("xstate-guest-mode") === "true") setGuestAccepted(true);
+        }
       }
-      setAuthLoading(false);
-    });
-
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (error) setAccountError(error.message);
-      const currentUser = data.session?.user ?? null;
-      setUser(currentUser);
-      setGuestAccepted(!currentUser && localStorage.getItem("xstate-guest-mode") === "true");
-      if (currentUser) setDisplayNameDraft(String(currentUser.user_metadata.full_name ?? currentUser.user_metadata.name ?? ""));
       setAuthLoading(false);
     });
 

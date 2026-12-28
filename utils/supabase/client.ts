@@ -1,4 +1,5 @@
 import { createBrowserClient } from "@supabase/ssr";
+import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 
 export function createClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -6,6 +7,18 @@ export function createClient() {
 
   if (!supabaseUrl || !supabaseKey) {
     throw new Error("Supabase URL and publishable key must be configured.");
+  }
+
+  if (typeof window !== "undefined" && window.self !== window.top) {
+    return createSupabaseClient(supabaseUrl, supabaseKey, {
+      auth: {
+        storage: window.localStorage,
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        flowType: "pkce",
+      },
+    });
   }
 
   return createBrowserClient(supabaseUrl, supabaseKey);

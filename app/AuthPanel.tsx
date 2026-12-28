@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
 import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -24,32 +24,53 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [standaloneUrl, setStandaloneUrl] = useState("");
+  const handoffNonce = useRef<string | null>(null);
   const oauthPopup = useRef<Window | null>(null);
 
   useEffect(() => {
     function receiveOAuthCode(event: MessageEvent<unknown>) {
+      if (event.origin !== window.location.origin || !event.data || typeof event.data !== "object" || !("type" in event.data)) return;
+
       if (
-        event.origin !== window.location.origin ||
-        event.source !== oauthPopup.current ||
-        !event.data ||
-        typeof event.data !== "object" ||
-        !("type" in event.data) ||
-        event.data.type !== "xstate-google-oauth-code" ||
-        !("code" in event.data) ||
-        typeof event.data.code !== "string"
+        event.data.type === "xstate-google-oauth-code" &&
+        event.source === oauthPopup.current &&
+        "code" in event.data &&
+        typeof event.data.code === "string"
       ) {
+        const code = event.data.code;
+        oauthPopup.current?.close();
+        oauthPopup.current = null;
+        setError("");
+        setBusy(true);
+        void supabase.auth.exchangeCodeForSession(code).then(({ error: authError }) => {
+          if (authError) setError(authError.message);
+        }).catch((authError: unknown) => {
+          setError(authError instanceof Error ? authError.message : "Could not complete Google sign in.");
+        }).finally(() => setBusy(false));
         return;
       }
 
-      const code = event.data.code;
-      oauthPopup.current?.close();
-      oauthPopup.current = null;
+      if (
+        event.data.type !== "xstate-auth-session" ||
+        !("nonce" in event.data) ||
+        event.data.nonce !== handoffNonce.current ||
+        !("accessToken" in event.data) ||
+        typeof event.data.accessToken !== "string" ||
+        !("refreshToken" in event.data) ||
+        typeof event.data.refreshToken !== "string"
+      ) return;
+
+      handoffNonce.current = null;
       setError("");
       setBusy(true);
-      void supabase.auth.exchangeCodeForSession(code).then(({ error: authError }) => {
+      void supabase.auth.setSession({
+        access_token: event.data.accessToken,
+        refresh_token: event.data.refreshToken,
+      }).then(({ error: authError }) => {
         if (authError) setError(authError.message);
       }).catch((authError: unknown) => {
-        setError(authError instanceof Error ? authError.message : "Could not complete Google sign in.");
+        setError(authError instanceof Error ? authError.message : "Could not return the signed-in session to Notion.");
       }).finally(() => setBusy(false));
     }
 
@@ -59,6 +80,17 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       oauthPopup.current?.close();
     };
   }, [supabase]);
+
+  function authCallbackUrl(nextPath: string) {
+    const callback = new URL("/auth/callback", window.location.origin);
+    callback.searchParams.set("next", nextPath);
+    return callback.toString();
+  }
+
+  function getHandoffNonce() {
+    const search = new URLSearchParams(window.location.search);
+    return search.get("notionAuth") === "1" ? search.get("handoffNonce") : null;
+  }
 
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
@@ -81,7 +113,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
         const { data, error: authError } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=/` },
+          options: { emailRedirectTo: authCallbackUrl(getHandoffNonce() ? `/auth/handoff?nonce=${getHandoffNonce()}` : "/") },
         });
         if (authError) throw authError;
         if (!data.session) setMessage("Check your email to confirm your account.");
@@ -90,7 +122,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
         if (authError) throw authError;
       } else {
         const { error: authError } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
+          redirectTo: authCallbackUrl(getHandoffNonce() ? `/reset-password?handoffNonce=${getHandoffNonce()}` : "/reset-password"),
         });
         if (authError) throw authError;
         setMessage("If an account exists for this email, a password reset link is on its way.");
@@ -102,7 +134,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
     }
   }
 
-  async function signInWithGoogle() {
+  const signInWithGoogle = useCallback(async () => {
     setError("");
     setBusy(true);
     const embedded = window.self !== window.top;
@@ -111,17 +143,27 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       : null;
 
     if (embedded && !popup) {
-      setError("Allow pop-ups for Notion, then try Google sign in again.");
+      const nonce = crypto.randomUUID();
+      handoffNonce.current = nonce;
+      const standalone = new URL("/", window.location.origin);
+      standalone.searchParams.set("notionAuth", "1");
+      standalone.searchParams.set("handoffNonce", nonce);
+      standalone.searchParams.set("startGoogleOAuth", "1");
+      setStandaloneUrl(standalone.toString());
+      setError("Notion blocked the sign-in window. Open XState in a new browser tab; your session will return here after sign in.");
       setBusy(false);
       return;
     }
 
     oauthPopup.current = popup;
     try {
+      const externalHandoffNonce = !embedded ? getHandoffNonce() : null;
       const { data, error: authError } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/auth/callback?next=/${embedded ? "&popup=1" : ""}`,
+          redirectTo: embedded
+            ? `${window.location.origin}/auth/callback?next=/&popup=1`
+            : authCallbackUrl(externalHandoffNonce ? `/auth/handoff?nonce=${externalHandoffNonce}` : "/"),
           ...(embedded ? { skipBrowserRedirect: true } : {}),
         },
       });
@@ -136,7 +178,18 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       oauthPopup.current = null;
       setBusy(false);
     }
-  }
+  }, [supabase]);
+
+  useEffect(() => {
+    const search = new URLSearchParams(window.location.search);
+    if (
+      window.self === window.top &&
+      search.get("notionAuth") === "1" &&
+      search.get("startGoogleOAuth") === "1"
+    ) {
+      void signInWithGoogle();
+    }
+  }, [signInWithGoogle]);
 
   return (
     <div className={`auth-screen ${variant === "dialog" ? "auth-screen-dialog" : ""}`} role={variant === "welcome" ? "main" : undefined}>
@@ -178,6 +231,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
           {mode === "signup" && <label>Confirm password<input type={showPassword ? "text" : "password"} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={6} required /></label>}
           {mode === "login" && <button className="auth-text-link auth-forgot" type="button" onClick={() => switchMode("forgot")}>Forgot password?</button>}
           {error && <p className="auth-error" role="alert">{error}</p>}
+          {standaloneUrl && <a className="auth-standalone-link" href={standaloneUrl} target="_blank" rel="opener">Open XState in a new browser tab</a>}
           {message && <p className="auth-message" role="status"><Check size={14} />{message}</p>}
           <button className="auth-submit" type="submit" disabled={busy}>{busy ? "PLEASE WAIT…" : mode === "signup" ? "SIGN UP" : mode === "login" ? "LOG IN" : "SEND RESET LINK"}</button>
         </form>

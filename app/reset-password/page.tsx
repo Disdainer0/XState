@@ -33,7 +33,21 @@ export default function ResetPasswordPage() {
     const { error: updateError } = await supabase.auth.updateUser({ password });
     setBusy(false);
     if (updateError) setError(updateError.message);
-    else setComplete(true);
+    else {
+      setComplete(true);
+      const handoffNonce = new URLSearchParams(window.location.search).get("handoffNonce");
+      if (handoffNonce && /^[\da-f-]{36}$/i.test(handoffNonce) && window.opener) {
+        const { data } = await supabase.auth.getSession();
+        if (data.session) {
+          window.opener.postMessage({
+            type: "xstate-auth-session",
+            nonce: handoffNonce,
+            accessToken: data.session.access_token,
+            refreshToken: data.session.refresh_token,
+          }, window.location.origin);
+        }
+      }
+    }
   }
 
   return (

@@ -200,6 +200,25 @@ export default function Workspace() {
   }, [supabase]);
 
   useEffect(() => {
+    if (!userId || !window.opener) return;
+    const search = new URLSearchParams(window.location.search);
+    const nonce = search.get("notionAuth") === "1" ? search.get("handoffNonce") : null;
+    if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) return;
+
+    let cancelled = false;
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (cancelled || error || !data.session) return;
+      window.opener.postMessage({
+        type: "xstate-auth-session",
+        nonce,
+        accessToken: data.session.access_token,
+        refreshToken: data.session.refresh_token,
+      }, window.location.origin);
+    });
+    return () => { cancelled = true; };
+  }, [supabase, userId]);
+
+  useEffect(() => {
     if (!userId) {
       setWorkspaceReadyFor(null);
       setPendingMigration(null);

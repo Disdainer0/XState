@@ -8,7 +8,7 @@ import {
   Plus, Quote, RotateCcw, Settings, Share2, ShieldCheck, SkipForward, Sun, Timer, Trash2,
   Upload, UserCircle, Users, Volume2, VolumeX, X, Sparkles, PlayCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { createClient } from "@/utils/supabase/client";
@@ -124,6 +124,7 @@ export default function Workspace() {
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authDialogMode, setAuthDialogMode] = useState<"signup" | "login">("signup");
   const [workspaceReadyFor, setWorkspaceReadyFor] = useState<string | null>(null);
+  const [workspaceSyncStatus, setWorkspaceSyncStatus] = useState<"connecting" | "connected" | "offline" | "error">("offline");
   const [pendingMigration, setPendingMigration] = useState<WorkspaceMigration | null>(null);
   const [migrationBusy, setMigrationBusy] = useState(false);
   const [accountError, setAccountError] = useState("");
@@ -160,6 +161,8 @@ export default function Workspace() {
   const audioRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const gainRef = useRef<GainNode | null>(null);
+  const lastSyncedWorkspaceRef = useRef<string | null>(null);
+  const lastRemoteUpdatedAtRef = useRef<number | null>(null);
   const tasks = useWorkspaceStore((state) => state.tasks);
   const completedSessions = useWorkspaceStore((state) => state.completedSessions);
   const addTask = useWorkspaceStore((state) => state.addTask);
@@ -170,6 +173,40 @@ export default function Workspace() {
   const currentScene = scenes[activeScene];
   const background = customBackground || sceneUrl(currentScene.image);
   const userId = user?.id;
+
+  const applyWorkspaceToView = useCallback((backup: WorkspaceBackup) => {
+    applyWorkspaceBackup(backup);
+    const saved = backup.local;
+    const savedNote = saved["xstate-note"] ?? "";
+    const savedScene = Number(saved["xstate-scene"]);
+    setGreetingName(saved["xstate-name"] || "there");
+    setNote(savedNote);
+    setNoteText(new DOMParser().parseFromString(savedNote, "text/html").body.textContent ?? "");
+    setActiveScene(Number.isInteger(savedScene) && savedScene >= 0 && savedScene < scenes.length ? savedScene : 0);
+    setCustomBackground(saved["xstate-custom-background"] ?? "");
+    setUse24Hour(saved["xstate-clock-24h"] !== "false");
+  }, []);
+
+  const receiveWorkspaceUpdate = useCallback((value: unknown, updatedAt?: string) => {
+    const backup = parseWorkspaceBackup(value);
+    const signature = JSON.stringify(backup);
+    const timestamp = updatedAt ? Date.parse(updatedAt) : null;
+    if (timestamp !== null && Number.isFinite(timestamp) && lastRemoteUpdatedAtRef.current !== null &&
+      timestamp < lastRemoteUpdatedAtRef.current) return;
+
+    if (signature === lastSyncedWorkspaceRef.current || signature === JSON.stringify(createWorkspaceBackup())) {
+      lastSyncedWorkspaceRef.current = signature;
+      if (timestamp !== null && Number.isFinite(timestamp)) {
+        lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current ?? timestamp, timestamp);
+      }
+      return;
+    }
+
+    lastSyncedWorkspaceRef.current = signature;
+    if (timestamp !== null && Number.isFinite(timestamp)) lastRemoteUpdatedAtRef.current = timestamp;
+    applyWorkspaceToView(backup);
+    setAccountError("");
+  }, [applyWorkspaceToView]);
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -222,6 +259,9 @@ export default function Workspace() {
     if (!userId) {
       setWorkspaceReadyFor(null);
       setPendingMigration(null);
+      setWorkspaceSyncStatus("offline");
+      lastSyncedWorkspaceRef.current = null;
+      lastRemoteUpdatedAtRef.current = null;
       return;
     }
 
@@ -229,20 +269,25 @@ export default function Workspace() {
     let cancelled = false;
     setWorkspaceReadyFor(null);
     setPendingMigration(null);
+    setWorkspaceSyncStatus("connecting");
+    lastSyncedWorkspaceRef.current = null;
+    lastRemoteUpdatedAtRef.current = null;
     async function loadWorkspace() {
       const { data, error } = await supabase
         .from("user_workspaces")
-        .select("data")
+        .select("data, updated_at")
         .eq("user_id", accountUserId)
         .maybeSingle();
       if (cancelled) return;
       if (error) {
         setAccountError(`Could not load account data: ${error.message}`);
+        setWorkspaceSyncStatus("error");
         return;
       }
 
       try {
         let backup;
+        let updatedAt = data?.updated_at;
         if (data) {
           const accountBackup = parseWorkspaceBackup(data.data);
           const localBackup = createWorkspaceBackup();
@@ -257,44 +302,110 @@ export default function Workspace() {
           backup = accountBackup;
         } else {
           backup = createWorkspaceBackup();
-          const { error: saveError } = await supabase
+          const { data: saved, error: saveError } = await supabase
             .from("user_workspaces")
-            .upsert({ user_id: accountUserId, data: backup }, { onConflict: "user_id" });
+            .upsert({ user_id: accountUserId, data: backup }, { onConflict: "user_id" })
+            .select("updated_at")
+            .single();
           if (saveError) throw saveError;
+          updatedAt = saved.updated_at;
         }
         if (cancelled) return;
-        applyWorkspaceBackup(backup);
+        applyWorkspaceToView(backup);
         localStorage.setItem("xstate-active-account", accountUserId);
-        const saved = backup.local;
-        const savedName = saved["xstate-name"];
-        const savedNote = saved["xstate-note"] ?? "";
-        const savedScene = Number(saved["xstate-scene"]);
-        setGreetingName(savedName || "there");
-        setNote(savedNote);
-        setNoteText(new DOMParser().parseFromString(savedNote, "text/html").body.textContent ?? "");
-        setActiveScene(Number.isInteger(savedScene) && savedScene >= 0 && savedScene < scenes.length ? savedScene : 0);
-        setCustomBackground(saved["xstate-custom-background"] ?? "");
-        setUse24Hour(saved["xstate-clock-24h"] !== "false");
+        lastSyncedWorkspaceRef.current = JSON.stringify(backup);
+        const parsedUpdatedAt = updatedAt ? Date.parse(updatedAt) : null;
+        lastRemoteUpdatedAtRef.current = parsedUpdatedAt !== null && Number.isFinite(parsedUpdatedAt) ? parsedUpdatedAt : null;
         setAccountError("");
         setWorkspaceReadyFor(accountUserId);
       } catch (loadError) {
         setAccountError(`Could not prepare account data: ${loadError instanceof Error ? loadError.message : "Unknown error"}`);
+        setWorkspaceSyncStatus("error");
       }
     }
 
     void loadWorkspace();
     return () => { cancelled = true; };
-  }, [supabase, userId]);
+  }, [supabase, userId, applyWorkspaceToView]);
 
   useEffect(() => {
     if (!userId || workspaceReadyFor !== userId) return;
+
+    const accountUserId = userId;
+    const channel = supabase
+      .channel(`workspace:${accountUserId}`)
+      .on("postgres_changes", {
+        event: "*",
+        schema: "public",
+        table: "user_workspaces",
+        filter: `user_id=eq.${accountUserId}`,
+      }, (payload) => {
+        if (payload.eventType === "DELETE") return;
+        const row = payload.new as { data: unknown; updated_at?: string };
+        try {
+          receiveWorkspaceUpdate(row.data, row.updated_at);
+        } catch (error) {
+          setAccountError(`Could not apply a workspace update: ${error instanceof Error ? error.message : "Unknown error"}`);
+          setWorkspaceSyncStatus("error");
+        }
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          setWorkspaceSyncStatus("connected");
+          void supabase
+            .from("user_workspaces")
+            .select("data, updated_at")
+            .eq("user_id", accountUserId)
+            .maybeSingle()
+            .then(({ data, error }) => {
+              if (error) {
+                setAccountError(`Could not refresh account data: ${error.message}`);
+                setWorkspaceSyncStatus("error");
+              } else if (data) {
+                try {
+                  receiveWorkspaceUpdate(data.data, data.updated_at);
+                } catch (updateError) {
+                  setAccountError(`Could not apply a workspace update: ${updateError instanceof Error ? updateError.message : "Unknown error"}`);
+                  setWorkspaceSyncStatus("error");
+                }
+              }
+            });
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setWorkspaceSyncStatus("error");
+          setAccountError("Live workspace sync is unavailable. Check your connection and Supabase Realtime settings.");
+        }
+      });
+
+    return () => {
+      setWorkspaceSyncStatus("offline");
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase, userId, workspaceReadyFor, receiveWorkspaceUpdate]);
+
+  useEffect(() => {
+    if (!userId || workspaceReadyFor !== userId) return;
+    const backup = createWorkspaceBackup();
+    const signature = JSON.stringify(backup);
+    if (signature === lastSyncedWorkspaceRef.current) return;
+
     const timeout = window.setTimeout(() => {
       void supabase
         .from("user_workspaces")
-        .upsert({ user_id: userId, data: createWorkspaceBackup() }, { onConflict: "user_id" })
-        .then(({ error }) => {
-          if (error) setAccountError(`Could not save account data: ${error.message}`);
-          else setAccountError("");
+        .upsert({ user_id: userId, data: backup }, { onConflict: "user_id" })
+        .select("updated_at")
+        .single()
+        .then(({ data, error }) => {
+          if (error) {
+            setAccountError(`Could not save account data: ${error.message}`);
+            setWorkspaceSyncStatus("error");
+            return;
+          }
+          lastSyncedWorkspaceRef.current = signature;
+          const updatedAt = Date.parse(data.updated_at);
+          if (Number.isFinite(updatedAt)) {
+            lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current ?? updatedAt, updatedAt);
+          }
+          setAccountError("");
         });
     }, 700);
     return () => window.clearTimeout(timeout);
@@ -749,7 +860,7 @@ export default function Workspace() {
                 <div className="account-details">
                   <div><span>Sign-in method</span><strong><ShieldCheck size={14} />{provider === "google" ? "Google" : "Email"}</strong></div>
                   <div><span>Account status</span><strong><i className="account-status-dot" />Active</strong></div>
-                  <div><span>Workspace sync</span><strong><Cloud size={14} />{workspaceReadyFor === user.id ? "Synced" : "Connecting…"}</strong></div>
+                  <div><span>Workspace sync</span><strong><Cloud size={14} />{workspaceSyncStatus === "connected" ? "Live" : workspaceSyncStatus === "connecting" ? "Connecting…" : workspaceSyncStatus === "error" ? "Unavailable" : "Offline"}</strong></div>
                 </div>
                 <div className="account-name-edit">
                   {nameEditing ? <>

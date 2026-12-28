@@ -29,7 +29,7 @@ GitHub Actions workflow запускає lint і production build, але не �
 
 ### Налаштування автентифікації
 
-1. У Supabase Dashboard → SQL Editor виконайте `supabase/migrations/20261227000000_accounts.sql`. Міграція створює таблицю синхронізації з RLS і функцію видалення власного акаунта.
+1. У Supabase Dashboard → SQL Editor виконайте `supabase/migrations/20261227000000_accounts.sql`, потім `supabase/migrations/20261228010000_enable_workspace_realtime.sql`. Друга міграція вмикає Realtime для таблиці робочих просторів і оновлення часу синхронізації.
 2. У Authentication → URL Configuration задайте Site URL і додайте URL застосунку та `http://localhost:3000/**` до Redirect URLs.
 3. Для Google відкрийте Authentication → Sign In / Providers → Google, увімкніть провайдера та задайте OAuth Client ID і Client Secret. У Google Cloud Console додайте Supabase OAuth callback `https://<project-ref>.supabase.co/auth/v1/callback` до Authorized redirect URIs.
 4. Email-реєстрація використовує підтвердження адреси, якщо воно увімкнене у Supabase. Посилання повертає користувача через `/auth/callback`; URL застосунку має бути дозволений у Redirect URLs.
@@ -37,9 +37,9 @@ GitHub Actions workflow запускає lint і production build, але не �
    - Privacy Policy: `https://x-state-puce.vercel.app/privacy`
    - Terms of Service: `https://x-state-puce.vercel.app/terms`
 
-Гостьовий вибір зберігається локально й не показує екран входу після кожного перезавантаження. Під час першого входу дані поточного браузера копіюються в акаунт; подальші зміни синхронізуються з Supabase. Якщо в акаунті вже є дані, а локальні дані ще не були пов’язані з цим акаунтом, застосунок запропонує об’єднати їх або використати хмарну версію.
+Гостьовий вибір зберігається локально й не показує екран входу після кожного перезавантаження. Під час першого входу дані поточного браузера копіюються в акаунт; подальші зміни синхронізуються з Supabase і доставляються у відкриті вкладки через Realtime без перезавантаження. Якщо в акаунті вже є дані, а локальні дані ще не були пов’язані з цим акаунтом, застосунок запропонує об’єднати їх або використати хмарну версію.
 
-У разі вбудовування XState в Notion Google OAuth відкривається окремо від iframe. Якщо Notion блокує спливне вікно, застосунок пропонує відкрити XState в новій вкладці браузера та передає підтверджену сесію назад у вбудований workspace. Callback для Supabase залишається `https://<project-ref>.supabase.co/auth/v1/callback`.
+У разі вбудовування XState в Notion Google-вхід відкривається прямим посиланням у новій вкладці браузера, без програмного popup. OAuth запускається автоматично, після входу сесія повертається у вбудований workspace. Callback для Supabase залишається `https://<project-ref>.supabase.co/auth/v1/callback`.
 
 ## Поточна версія
 

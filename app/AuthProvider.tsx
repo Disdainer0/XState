@@ -27,14 +27,14 @@ type AuthHandoffDiagnosticMessage = {
   stage: AuthHandoffFailureStage;
 };
 
-type HandoffWindowResult =
+type HandoffNavigationResult =
   | { ok: true }
   | { ok: false; stage: AuthHandoffFailureStage };
 
 const handoffFailureStages = new Set<AuthHandoffFailureStage>([
   "origin",
   "nonce",
-  "window.open",
+  "link.navigation",
   "location.replace",
   "handshake",
 ]);
@@ -88,7 +88,7 @@ type AuthContextValue = {
   handoffPending: boolean;
   handoffError: string;
   createHandoffUrl: (returnTo: string) => string;
-  openHandoffWindow: (url: string) => HandoffWindowResult;
+  prepareHandoffNavigation: (url: string) => HandoffNavigationResult;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -203,7 +203,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return handoff.toString();
   }, []);
 
-  const openHandoffWindow = useCallback((url: string): HandoffWindowResult => {
+  const prepareHandoffNavigation = useCallback((url: string): HandoffNavigationResult => {
     let handoff: URL;
     try {
       handoff = new URL(url, window.location.origin);
@@ -225,53 +225,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       return { ok: false, stage: "nonce" };
     }
-    console.info("[XState auth handoff] Origin and nonce validated.");
-
-    let authWindow: Window | null;
-    try {
-      authWindow = window.open("about:blank", "_blank");
-    } catch (error) {
-      console.error("[XState auth handoff] window.open() threw an exception.", {
-        error,
-        userActivationActive: navigator.userActivation?.isActive ?? null,
-        userAgent: navigator.userAgent,
-      });
-      return { ok: false, stage: "window.open" };
+    console.info("[XState auth handoff] Origin and nonce validated; native new-tab navigation is ready.", {
+      userActivationActive: navigator.userActivation?.isActive ?? null,
+      userAgent: navigator.userAgent,
+    });
+    openedHandoffWindow.current = null;
+    if (handoffHandshakeTimeout.current !== null) {
+      window.clearTimeout(handoffHandshakeTimeout.current);
     }
-    if (!authWindow) {
-      console.error("[XState auth handoff] window.open() returned null.", {
-        userActivationActive: navigator.userActivation?.isActive ?? null,
-        userActivationHasBeenActive: navigator.userActivation?.hasBeenActive ?? null,
-        userAgent: navigator.userAgent,
-      });
-      return { ok: false, stage: "window.open" };
-    }
-    console.info("[XState auth handoff] window.open() created a browsing context.");
-    openedHandoffWindow.current = authWindow;
     handoffHandshakeTimeout.current = window.setTimeout(() => {
-      if (openedHandoffWindow.current !== authWindow || expectedNonce.current !== handoff.searchParams.get("nonce")) return;
+      if (expectedNonce.current !== handoff.searchParams.get("nonce")) return;
       handoffHandshakeTimeout.current = null;
       console.error("[XState auth handoff] Handshake timed out before the embed confirmed it.");
       setHandoffError(authHandoffFailureMessages.handshake);
     }, 15_000);
-    try {
-      authWindow.location.replace(handoff.toString());
-      console.info("[XState auth handoff] location.replace() to the handoff URL was invoked.");
-      return { ok: true };
-    } catch (error) {
-      openedHandoffWindow.current = null;
-      if (handoffHandshakeTimeout.current !== null) {
-        window.clearTimeout(handoffHandshakeTimeout.current);
-        handoffHandshakeTimeout.current = null;
-      }
-      try {
-        authWindow.close();
-      } catch (closeError) {
-        console.warn("[XState auth handoff] Could not close the unused sign-in tab.", closeError);
-      }
-      console.error("[XState auth handoff] location.replace() failed.", error);
-      return { ok: false, stage: "location.replace" };
-    }
+    return { ok: true };
   }, []);
 
   const clearPendingHandoff = useCallback((nonce: string) => {
@@ -386,10 +354,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           console.warn("[XState auth handoff] Ignored a diagnostic with a stale nonce.");
           return;
         }
-        if (event.source !== openedHandoffWindow.current) {
+        if (openedHandoffWindow.current && event.source !== openedHandoffWindow.current) {
           console.warn("[XState auth handoff] Ignored a diagnostic from an unexpected browsing context.");
           return;
         }
+        if (event.source instanceof Window) openedHandoffWindow.current = event.source;
         console.error(`[XState auth handoff] Remote stage failed: ${message.stage}.`);
         setHandoffError(authHandoffFailureMessages[message.stage]);
         return;
@@ -403,28 +372,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           console.warn("[XState auth handoff] Handshake rejected: nonce mismatch.");
           return;
         }
-        if (event.source !== openedHandoffWindow.current) {
+        if (openedHandoffWindow.current && event.source !== openedHandoffWindow.current) {
           console.warn("[XState auth handoff] Handshake rejected: unexpected browsing context.");
           return;
         }
+        if (!(event.source instanceof Window)) {
+          console.error("[XState auth handoff] Handshake rejected: source is not a window.");
+          setHandoffError(authHandoffFailureMessages.handshake);
+          return;
+        }
+        openedHandoffWindow.current = event.source;
         if (!expectedSecret.current || !expectedNonceExpiresAt.current || expectedNonceExpiresAt.current <= Date.now()) {
           console.error("[XState auth handoff] Handshake rejected: secret missing or handoff expired.");
           setHandoffError(authHandoffFailureMessages.handshake);
           return;
         }
-        if (event.source instanceof Window) {
-          try {
-            event.source.postMessage({
-              type: "xstate-auth-handoff-init",
-              nonce: message.nonce,
-              secret: expectedSecret.current,
-              expiresAt: expectedNonceExpiresAt.current,
-            }, event.origin);
-            console.info("[XState auth handoff] Handshake secret sent to the opened tab.");
-          } catch (error) {
-            console.error("[XState auth handoff] Could not send the handshake secret.", error);
-            setHandoffError(authHandoffFailureMessages.handshake);
-          }
+        try {
+          event.source.postMessage({
+            type: "xstate-auth-handoff-init",
+            nonce: message.nonce,
+            secret: expectedSecret.current,
+            expiresAt: expectedNonceExpiresAt.current,
+          }, event.origin);
+          console.info("[XState auth handoff] Handshake secret sent to the opened tab.");
+        } catch (error) {
+          console.error("[XState auth handoff] Could not send the handshake secret.", error);
+          setHandoffError(authHandoffFailureMessages.handshake);
         }
         return;
       }
@@ -448,6 +421,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event.origin !== window.location.origin) return;
       if (message.type !== "xstate-auth-session" || !isAuthHandoffMessage(message)) return;
       if (openedHandoffWindow.current && event.source !== openedHandoffWindow.current) return;
+      if (!openedHandoffWindow.current && event.source instanceof Window) openedHandoffWindow.current = event.source;
       void acceptHandoffSession(message, () => {
         if (event.source instanceof Window) {
           event.source.postMessage({
@@ -499,8 +473,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     handoffPending,
     handoffError,
     createHandoffUrl,
-    openHandoffWindow,
-  }), [supabase, session, loading, handoffPending, handoffError, createHandoffUrl, openHandoffWindow]);
+    prepareHandoffNavigation,
+  }), [supabase, session, loading, handoffPending, handoffError, createHandoffUrl, prepareHandoffNavigation]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

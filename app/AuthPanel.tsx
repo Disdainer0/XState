@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "./AuthProvider";
@@ -17,7 +17,7 @@ type AuthPanelProps = {
 };
 
 export default function AuthPanel({ variant, initialMode = "signup", allowGuest = true, onGuest, onClose }: AuthPanelProps) {
-  const { supabase, createHandoffUrl, openHandoffWindow, handoffPending, handoffError } = useAuth();
+  const { supabase, createHandoffUrl, prepareHandoffNavigation, handoffPending, handoffError } = useAuth();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -26,13 +26,18 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [isEmbedded, setIsEmbedded] = useState(false);
   const [isHandoffTab, setIsHandoffTab] = useState(false);
+  const [standaloneUrl, setStandaloneUrl] = useState<string | null>(null);
   const standaloneUrlRef = useRef<string | null>(null);
   const oauthStarted = useRef(false);
 
   const prepareStandaloneLink = useCallback(() => {
-    if (standaloneUrlRef.current) return;
-    standaloneUrlRef.current = createHandoffUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`);
+    if (!standaloneUrlRef.current) {
+      standaloneUrlRef.current = createHandoffUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`);
+      setStandaloneUrl(standaloneUrlRef.current);
+    }
+    return standaloneUrlRef.current;
   }, [createHandoffUrl]);
 
   useEffect(() => {
@@ -43,6 +48,7 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
     window.addEventListener("pageshow", resetOAuthAttempt);
     const embedded = window.self !== window.top;
     const search = new URLSearchParams(window.location.search);
+    setIsEmbedded(embedded);
     setIsHandoffTab(window.location.pathname === "/auth/handoff" || search.get("notionAuth") === "1");
     if (embedded) prepareStandaloneLink();
     return () => {
@@ -145,17 +151,28 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
     }
   }, [supabase, getHandoffNextPath, getHandoffNonce]);
 
+  function handleEmbeddedGoogleSignIn(event: MouseEvent<HTMLAnchorElement>) {
+    setError("");
+    const handoffUrl = standaloneUrl ?? prepareStandaloneLink();
+    if (!handoffUrl) {
+      event.preventDefault();
+      setError("Could not prepare the secure sign-in link. Reload XState and try again.");
+      return;
+    }
+    event.currentTarget.href = handoffUrl;
+    const result = prepareHandoffNavigation(handoffUrl);
+    if (!result.ok) {
+      event.preventDefault();
+      setError(authHandoffFailureMessages[result.stage]);
+      return;
+    }
+    console.info("[XState auth handoff] Allowing the browser's native target=_blank navigation.");
+  }
+
   function handleGoogleSignIn() {
     setError("");
     if (window.self !== window.top) {
-      prepareStandaloneLink();
-      const handoffUrl = standaloneUrlRef.current;
-      if (!handoffUrl) {
-        setError("Could not prepare the secure sign-in link. Reload XState and try again.");
-        return;
-      }
-      const result = openHandoffWindow(handoffUrl);
-      if (!result.ok) setError(authHandoffFailureMessages[result.stage]);
+      setError("The secure Notion sign-in link is still initializing. Try again in a moment.");
       return;
     }
     void signInWithGoogle();
@@ -181,9 +198,21 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
 
         {mode !== "forgot" && (
           <>
-            <button className="auth-google" type="button" onClick={handleGoogleSignIn} disabled={busy}>
-              <GoogleMark />Sign in with Google
-            </button>
+            {isEmbedded ? (
+              <a
+                className="auth-google"
+                href={standaloneUrl ?? "/"}
+                target="_blank"
+                rel="opener"
+                onClick={handleEmbeddedGoogleSignIn}
+              >
+                <GoogleMark />Sign in with Google
+              </a>
+            ) : (
+              <button className="auth-google" type="button" onClick={handleGoogleSignIn} disabled={busy}>
+                <GoogleMark />Sign in with Google
+              </button>
+            )}
             <div className="auth-separator"><span>OR</span></div>
           </>
         )}

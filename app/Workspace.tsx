@@ -2,7 +2,6 @@
 
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import NextImage from "next/image";
-import Link from "next/link";
 import {
   BarChart3, Check, ChevronRight, Cloud, HelpCircle, Home, Headphones,
   Image, List, LogOut, Mail, Maximize2, Music2, Pause, PenLine, Play,
@@ -139,22 +138,6 @@ function formatTimer(value: number) {
   return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
 }
 
-function AnimatedCounter({ value }: { value: string }) {
-  return (
-    <span className="animated-counter" role="timer" aria-label={value}>
-      <motion.span
-        key={value}
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-        aria-hidden="true"
-      >
-        {value}
-      </motion.span>
-    </span>
-  );
-}
-
 function formatClock(date: Date, use24Hour: boolean) {
   return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: !use24Hour }).format(date);
 }
@@ -180,7 +163,6 @@ export default function Workspace() {
   const [selectedMusic, setSelectedMusic] = useState("");
   const [focusView, setFocusView] = useState(false);
   const [focusSelectionView, setFocusSelectionView] = useState(false);
-  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [ambientView, setAmbientView] = useState(false);
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerMode, setTimerMode] = useState<"focus" | "break">("focus");
@@ -227,7 +209,6 @@ export default function Workspace() {
   const doneTasks = tasks.filter((task) => task.done).length;
   const currentScene = scenes[activeScene];
   const background = customBackground || sceneUrl(currentScene.image);
-  const formattedClock = clock ? formatClock(clock, use24Hour) : "--:--";
   const userId = user?.id;
   activeUserIdRef.current = userId;
   workspaceReadyUserIdRef.current = workspaceReadyFor;
@@ -750,15 +731,6 @@ export default function Workspace() {
   }, [timerRunning]);
 
   useEffect(() => {
-    if (!resetConfirmOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setResetConfirmOpen(false);
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [resetConfirmOpen]);
-
-  useEffect(() => {
     if (!ambientView || !ambientTimerRunning) return;
     const id = window.setInterval(() => setAmbientSecondsLeft((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearInterval(id);
@@ -861,18 +833,6 @@ export default function Workspace() {
     setPanel((current) => current === nextPanel ? null : nextPanel);
   }
 
-  function goHome() {
-    setPanel(null);
-    setFocusView(false);
-    setFocusSelectionView(false);
-    setAmbientView(false);
-    setAmbientTimerRunning(false);
-    setThemeMode("Home");
-    setTimerRunning(false);
-    setTimerMode("focus");
-    setSecondsLeft(focusMinutes * 60);
-  }
-
   function startFocus() {
     setAmbientView(false);
     setAmbientTimerRunning(false);
@@ -886,17 +846,8 @@ export default function Workspace() {
   }
 
   function resetFocus() {
-    setResetConfirmOpen(true);
-  }
-
-  function confirmFocusReset() {
     setTimerRunning(false);
-    setTimerMode("focus");
-    setSecondsLeft(focusMinutes * 60);
-    setFocusView(false);
-    setFocusSelectionView(true);
-    setThemeMode("Focus");
-    setResetConfirmOpen(false);
+    setSecondsLeft((timerMode === "focus" ? focusMinutes : breakMinutes) * 60);
   }
 
   function skipFocus() {
@@ -973,6 +924,17 @@ export default function Workspace() {
     setFocusView(false);
     setFocusSelectionView(true);
     setThemeMode("Focus");
+    setTimerMode("focus");
+    setSecondsLeft(focusMinutes * 60);
+  }
+
+  function goHome() {
+    setFocusView(false);
+    setFocusSelectionView(false);
+    setAmbientView(false);
+    setAmbientTimerRunning(false);
+    setThemeMode("Home");
+    setTimerRunning(false);
     setTimerMode("focus");
     setSecondsLeft(focusMinutes * 60);
   }
@@ -1054,14 +1016,14 @@ export default function Workspace() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <main className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
+    <main id="home" className="focus-app" style={{ "--workspace-image": cssBackground(background) } as React.CSSProperties}>
       <div className="focus-backdrop" />
       <header className="focus-topbar">
-        <Link className="workspace-name" href="/" aria-label="XState home" onClick={(event) => { event.preventDefault(); goHome(); }}>XSTATE</Link>
+        <a className="workspace-name" href="#home" onClick={goHome} aria-label="XState home">XSTATE</a>
         <button className="quote-button" onClick={() => setQuoteIndex((index) => (index + 1) % quotes.length)} aria-label="Show another quote">“{quotes[quoteIndex]}”</button>
       </header>
 
-      {ambientView && <div className="ambient-clock"><span>FOCUS</span><strong><AnimatedCounter value={formatTimer(ambientSecondsLeft)} /></strong><button onClick={toggleAmbientTimer} aria-label={ambientTimerRunning ? "Pause ambient timer" : "Start ambient timer"}>{ambientTimerRunning ? <Pause size={15} /> : <Play size={15} />}</button></div>}
+      {ambientView && <div className="ambient-clock"><span>FOCUS</span><strong>{formatTimer(ambientSecondsLeft)}</strong><button onClick={toggleAmbientTimer} aria-label={ambientTimerRunning ? "Pause ambient timer" : "Start ambient timer"}>{ambientTimerRunning ? <Pause size={15} /> : <Play size={15} />}</button></div>}
 
       <section className={`clock-center ${ambientView ? "clock-hidden" : ""}`}>
         <AnimatePresence mode="wait">
@@ -1071,36 +1033,26 @@ export default function Workspace() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
           >
-            {focusSelectionView && <div className="focus-prompt">
-              <h1 className={focusView ? "focus-session-label" : ""}>
-                {focusView ? timerMode === "focus" ? "FOCUS SESSION" : "BREAK" : "What do you want to focus on?"}
-              </h1>
-              {!focusView && <>
-                <div className="focus-presets" role="tablist">
-                  <button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); updatePreferences({ focusMinutes: 30 }); setSecondsLeft(30 * 60); }}>FOCUS</button>
-                  <button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 5 }); setSecondsLeft(5 * 60); }}>SHORT BREAK</button>
-                  <button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 15 }); setSecondsLeft(15 * 60); }}>LONG BREAK</button>
-                </div>
-                <span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed`}>
-                  {[0, 1, 2, 3].map((index) => <i key={index} className={index < completedSessions % 4 ? "preset-dot-complete" : ""} />)}
-                </span>
-              </>}
-            </div>}
+            {focusSelectionView && <div className="focus-prompt"><h1>{focusView ? "Session progress" : "What do you want to focus on?"}</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); updatePreferences({ focusMinutes: 30 }); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 5 }); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 15 }); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed${timerRunning && timerMode === "focus" ? ", focus session active" : ""} in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={`${index < completedSessions % 4 ? "preset-dot-complete" : ""} ${timerRunning && timerMode === "focus" && index === completedSessions % 4 ? "preset-dot-active" : ""}`} />)}</span></div>}
             {showGreeting && !focusSelectionView && !focusView && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
             {!focusSelectionView && !focusView ? (
-              <div className="clock-readout clock-static" aria-label={formattedClock}>
-                <AnimatedCounter value={formattedClock} />
+              <div className="clock-readout clock-static" aria-label="Current time">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.span key={clock ? formatClock(clock, use24Hour) : "--:--"} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
+                    {clock ? formatClock(clock, use24Hour) : "--:--"}
+                  </motion.span>
+                </AnimatePresence>
               </div>
-            ) : focusView ? (
-              <button className="clock-readout clock-is-focus" onClick={startTimerMode} aria-label={timerRunning ? "Pause focus timer" : "Resume focus timer"}>
-                <AnimatedCounter value={formatTimer(secondsLeft)} />
-              </button>
             ) : (
-              <div className="clock-readout clock-is-focus clock-selection-readout" aria-label={formatTimer(secondsLeft)}>
-                <AnimatedCounter value={formatTimer(secondsLeft)} />
-              </div>
+              <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : startFocus} aria-label={focusView ? "Pause or resume focus timer" : "Start focus session"}>
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.span key={formatTimer(secondsLeft)} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
+                    {formatTimer(secondsLeft)}
+                  </motion.span>
+                </AnimatePresence>
+              </button>
             )}
             {focusView && <div className="focus-clock-controls">
               <button className="clock-control" onClick={resetFocus} aria-label="Reset focus timer"><RotateCcw size={15} /></button>
@@ -1127,7 +1079,7 @@ export default function Workspace() {
       </div>
 
       <AnimatePresence>
-        {panel === "tasks" && <motion.section className="floating-panel task-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }} aria-label="Tasks">
+        {panel === "tasks" && <motion.section className="floating-panel task-card" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }} aria-label="Tasks">
           <header className="panel-titlebar"><span className="panel-icon"><List size={17} /></span><h2>Tasks</h2><button className="panel-action" aria-label="Task settings" onClick={() => { setSettingSection("Tasks"); setPanel("settings"); }}><Settings size={17} /></button></header>
           <div className="task-card-content">
             <div className="task-card-list">
@@ -1142,7 +1094,7 @@ export default function Workspace() {
           </div>
         </motion.section>}
 
-        {panel === "music" && <motion.section className="floating-panel music-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }} aria-label="Sounds and playlists">
+        {panel === "music" && <motion.section className="floating-panel music-card" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }} aria-label="Sounds and playlists">
           <header className="music-card-heading"><div className="music-tabs">{["Sounds", "My Music", "Playlist Library"].map((tab) => <button key={tab} className={musicTab === tab ? "tab-active" : ""} onClick={() => setMusicTab(tab)}>{tab}</button>)}</div><button className="panel-close" onClick={() => setPanel(null)} aria-label="Close music panel"><X size={17} /></button></header>
           {musicTab === "Sounds" && <div className="sound-grid">{musicChoices.map((sound) => <button key={sound.name} className={`sound-tile ${selectedMusic === sound.name ? "sound-selected" : ""}`} onClick={() => selectedMusic === sound.name ? stopSound() : void selectSound(sound.name, sound.frequency)}><Music2 className="sound-emoji" size={22} /><span>{sound.name}</span>{selectedMusic === sound.name && <span className="sound-playing"><i /><i /><i /></span>}</button>)}</div>}
           {musicTab === "My Music" && <div className="my-music-panel"><Music2 size={22} /><h3>Bring your own soundtrack</h3><p>Choose an audio file from your device for this session.</p><label className="upload-track"><Upload size={15} /> SELECT AUDIO FILE<input type="file" accept="audio/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) { if (localTrack) URL.revokeObjectURL(localTrack); setLocalTrack(URL.createObjectURL(file)); } }} /></label>{localTrack && <audio controls src={localTrack} className="local-audio" />}</div>}
@@ -1150,12 +1102,12 @@ export default function Workspace() {
           <footer className="music-card-footer"><span>{selectedMusic ? `PLAYING · ${selectedMusic.toUpperCase()}` : "CHOOSE A SOUND TO BEGIN"}</span>{selectedMusic && <button onClick={stopSound}><VolumeX size={14} /> STOP</button>}</footer>
         </motion.section>}
 
-        {panel === "notes" && <motion.section className="floating-panel notes-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }} aria-label="Notepad">
+        {panel === "notes" && <motion.section className="floating-panel notes-card" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }} aria-label="Notepad">
           <header className="panel-titlebar"><span className="panel-icon"><PenLine size={16} /></span><div><h2>Notepad</h2><small>{noteText.trim() ? noteText.trim().split(/\s+/).length : 0} words · {noteText.length} chars</small></div><button className="panel-action" aria-label="Clear note" onClick={() => updateNote("<p></p>", "")}><Trash2 size={15} /></button><button className="panel-action" aria-label="Close notes" onClick={() => setPanel(null)}><X size={16} /></button></header>
           <NoteEditor content={note} onChange={updateNote} />
         </motion.section>}
 
-        {panel === "settings" && <motion.aside className="settings-drawer" initial={{ x: "100%", opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: "100%", opacity: 0 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }} aria-label="Settings">
+        {panel === "settings" && <motion.aside className="settings-drawer" initial={{ x: "100%" }} animate={{ x: 0 }} exit={{ x: "100%" }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }} aria-label="Settings">
           <button className="settings-close" onClick={() => setPanel(null)} aria-label="Close settings"><X size={20} /></button>
           <nav className="settings-nav" aria-label="Settings sections"><div className="settings-nav-spacer" />
             {settingSections.map(({ name, icon: Icon }) => <button className={settingSection === name ? "settings-nav-active" : ""} key={name} onClick={() => setSettingSection(name)}><Icon size={15} /><span>{name}</span></button>)}
@@ -1165,7 +1117,7 @@ export default function Workspace() {
             <div className="settings-heading"><span className="settings-kicker">WORKSPACE SETTINGS</span><h1>{settingSection}</h1><p>{settingSection === "Themes" ? "Choose a background for your space." : `Adjust your ${settingSection.toLowerCase()} experience.`}</p></div>
             {settingSection === "Themes" && <div className="settings-theme-content">
               <div className="theme-mode-switch">{["Home", "Focus", "Ambient"].map((name) => <button key={name} className={themeMode === name ? "theme-mode-active" : ""} onClick={() => { setThemeMode(name); if (name === "Focus") enterFocusSelection(); if (name === "Home") { setFocusView(false); setFocusSelectionView(false); setAmbientView(false); setAmbientTimerRunning(false); setTimerRunning(false); } if (name === "Ambient") enterAmbientMode(); }}>{name}{themeMode === name && <i />}</button>)}</div>
-              <div className="theme-preview" style={{ backgroundImage: cssBackground(background) }}><span><AnimatedCounter value={focusSelectionView || focusView ? formatTimer(secondsLeft) : formattedClock} /></span><small>{currentScene.name}</small></div>
+              <div className="theme-preview" style={{ backgroundImage: cssBackground(background) }}><span>{focusSelectionView || focusView ? formatTimer(secondsLeft) : clock ? formatClock(clock, use24Hour) : "--:--"}</span><small>{currentScene.name}</small></div>
               <div className="custom-background"><span>CUSTOM BACKGROUND</span><label><Upload size={14} /> UPLOAD IMAGE<input type="file" accept="image/*" onChange={(event) => uploadBackground(event.target.files?.[0])} /></label></div>
               {backgroundError && <p className="wallpaper-error" role="status">{backgroundError}</p>}
               <div className="theme-library"><div className="theme-library-title"><h2>Background library</h2><button onClick={() => setSceneCategory("All")}>VIEW ALL <ChevronRight size={13} /></button></div>
@@ -1232,46 +1184,15 @@ export default function Workspace() {
       </AnimatePresence>
       <AnimatePresence>
         {panel && <motion.button
+          type="button"
           className="panel-scrim"
           aria-label="Close panel"
-          type="button"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
           onClick={() => setPanel(null)}
-        />}
-      </AnimatePresence>
-      <AnimatePresence>
-        {resetConfirmOpen && <motion.div
-          className="reset-confirm-overlay"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setResetConfirmOpen(false);
-          }}
-        >
-          <motion.section
-            className="reset-confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="reset-confirm-title"
-            initial={{ opacity: 0, y: 8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.98 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <span className="reset-confirm-kicker">FOCUS TIMER</span>
-            <h2 id="reset-confirm-title">Reset this session?</h2>
-            <p>The timer will return to its starting time and focus selection.</p>
-            <div className="reset-confirm-actions">
-              <button className="reset-confirm-cancel" autoFocus onClick={() => setResetConfirmOpen(false)}>KEEP SESSION</button>
-              <button className="reset-confirm-submit" onClick={confirmFocusReset}><RotateCcw size={14} /> RESET TIMER</button>
-            </div>
-          </motion.section>
-        </motion.div>}
+          transition={{ duration: 0.24, ease: "easeOut" }}
+        />}
       </AnimatePresence>
       {authDialogOpen && !user && <AuthPanel variant="dialog" initialMode={authDialogMode} onClose={() => setAuthDialogOpen(false)} />}
     </main>

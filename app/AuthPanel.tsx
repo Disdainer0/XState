@@ -16,7 +16,7 @@ type AuthPanelProps = {
 };
 
 export default function AuthPanel({ variant, initialMode = "signup", allowGuest = true, onGuest, onClose }: AuthPanelProps) {
-  const { supabase, createHandoffUrl, handoffPending, handoffError } = useAuth();
+  const { supabase, createHandoffUrl, openHandoffWindow, handoffPending, handoffError } = useAuth();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -28,13 +28,15 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
   const [isEmbedded, setIsEmbedded] = useState(false);
   const [isHandoffTab, setIsHandoffTab] = useState(false);
   const [standaloneUrl, setStandaloneUrl] = useState("");
+  const standaloneUrlRef = useRef<string | null>(null);
   const oauthStarted = useRef(false);
 
   const prepareStandaloneLink = useCallback(() => {
-    if (!standaloneUrl) {
-      setStandaloneUrl(createHandoffUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`));
-    }
-  }, [createHandoffUrl, standaloneUrl]);
+    if (standaloneUrlRef.current) return;
+    const url = createHandoffUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`);
+    standaloneUrlRef.current = url;
+    setStandaloneUrl(url);
+  }, [createHandoffUrl]);
 
   useEffect(() => {
     function resetOAuthAttempt() {
@@ -152,6 +154,14 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
     }
   }, [supabase, getHandoffNextPath, getHandoffNonce, prepareStandaloneLink]);
 
+  function openStandaloneSignIn() {
+    if (!openHandoffWindow(standaloneUrl)) {
+      setError("Allow pop-ups for Notion, then try Google sign in again.");
+      return;
+    }
+    setError("");
+  }
+
   return (
     <div className={`auth-screen ${variant === "dialog" ? "auth-screen-dialog" : ""}`} role={variant === "welcome" ? "main" : undefined}>
       <section className="auth-card" role={variant === "dialog" ? "dialog" : undefined} aria-modal={variant === "dialog" ? true : undefined} aria-label={mode === "signup" ? "Create an account" : mode === "login" ? "Log in" : "Reset password"}>
@@ -173,7 +183,7 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
         {mode !== "forgot" && (
           <>
             {isEmbedded && standaloneUrl ? (
-              <a className="auth-google" href={standaloneUrl} target="_blank" rel="opener"><GoogleMark />Open XState sign-in in browser</a>
+              <button className="auth-google" type="button" onClick={openStandaloneSignIn}><GoogleMark />Open XState sign-in in browser</button>
             ) : (
             <button className="auth-google" onClick={() => void signInWithGoogle()} disabled={busy}>
               <GoogleMark /> Увійти через Google

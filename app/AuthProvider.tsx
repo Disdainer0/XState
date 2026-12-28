@@ -3,13 +3,38 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/utils/supabase/client";
+import { authHandoffChannelName } from "@/utils/auth-handoff";
 
 const authSyncStorageKey = "xstate-auth-sync";
+const pendingHandoffStorageKey = "xstate-auth-handoff";
+const handoffLifetimeMs = 10 * 60 * 1000;
 
 type AuthSyncMessage = {
   type: "session";
   session: { access_token: string; refresh_token: string } | null;
 };
+
+type AuthHandoffMessage = {
+  nonce: string;
+  secret: string;
+  accessToken: string;
+  refreshToken: string;
+};
+
+function isAuthHandoffMessage(value: unknown): value is AuthHandoffMessage {
+  return !!value &&
+    typeof value === "object" &&
+    "nonce" in value &&
+    typeof value.nonce === "string" &&
+    /^[\da-f-]{36}$/i.test(value.nonce) &&
+    "secret" in value &&
+    typeof value.secret === "string" &&
+    /^[\da-f-]{36}$/i.test(value.secret) &&
+    "accessToken" in value &&
+    typeof value.accessToken === "string" &&
+    "refreshToken" in value &&
+    typeof value.refreshToken === "string";
+}
 
 function isAuthSyncMessage(value: unknown): value is AuthSyncMessage {
   if (!value || typeof value !== "object" || !("type" in value) || value.type !== "session" || !("session" in value)) {
@@ -33,6 +58,7 @@ type AuthContextValue = {
   handoffPending: boolean;
   handoffError: string;
   createHandoffUrl: (returnTo: string) => string;
+  openHandoffWindow: (url: string) => boolean;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -43,8 +69,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [handoffPending, setHandoffPending] = useState(false);
   const [handoffError, setHandoffError] = useState("");
+  const [handoffNonce, setHandoffNonce] = useState<string | null>(null);
+  const [handoffSecret, setHandoffSecret] = useState<string | null>(null);
   const expectedNonce = useRef<string | null>(null);
+  const expectedSecret = useRef<string | null>(null);
+  const expectedNonceExpiresAt = useRef<number | null>(null);
+  const openedHandoffWindow = useRef<Window | null>(null);
   const completedNonce = useRef<string | null>(null);
+  const completedSecret = useRef<string | null>(null);
   const handoffInProgress = useRef(false);
 
   useEffect(() => {
@@ -113,8 +145,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const createHandoffUrl = useCallback((returnTo: string) => {
     const nonce = crypto.randomUUID();
+    const secret = crypto.randomUUID();
+    const expiresAt = Date.now() + handoffLifetimeMs;
     expectedNonce.current = nonce;
+    expectedSecret.current = secret;
+    expectedNonceExpiresAt.current = expiresAt;
+    window.localStorage.setItem(pendingHandoffStorageKey, JSON.stringify({
+      nonce,
+      secret,
+      expiresAt,
+    }));
+    setHandoffNonce(nonce);
+    setHandoffSecret(secret);
     completedNonce.current = null;
+    completedSecret.current = null;
     setHandoffError("");
     setHandoffPending(false);
 
@@ -124,62 +168,189 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return handoff.toString();
   }, []);
 
-  useEffect(() => {
-    function acknowledge(event: MessageEvent<unknown>, nonce: string) {
-      if (event.source instanceof Window) {
-        event.source.postMessage({ type: "xstate-auth-session-ack", nonce }, event.origin);
+  const openHandoffWindow = useCallback((url: string) => {
+    const handoff = new URL(url, window.location.origin);
+    if (handoff.origin !== window.location.origin || handoff.searchParams.get("nonce") !== expectedNonce.current) {
+      setHandoffError("Could not open the secure Notion sign-in link. Start again from the embed.");
+      return false;
+    }
+    const authWindow = window.open("about:blank", "_blank");
+    if (!authWindow) return false;
+    openedHandoffWindow.current = authWindow;
+    try {
+      authWindow.location.replace(handoff.toString());
+      return true;
+    } catch (error) {
+      openedHandoffWindow.current = null;
+      authWindow.close();
+      setHandoffError(error instanceof Error ? error.message : "Could not open the secure Notion sign-in link.");
+      return false;
+    }
+  }, []);
+
+  const clearPendingHandoff = useCallback((nonce: string) => {
+    if (expectedNonce.current !== nonce) return;
+    expectedNonce.current = null;
+    expectedSecret.current = null;
+    expectedNonceExpiresAt.current = null;
+    openedHandoffWindow.current = null;
+    window.localStorage.removeItem(pendingHandoffStorageKey);
+    setHandoffNonce(null);
+    setHandoffSecret(null);
+  }, []);
+
+  const acceptHandoffSession = useCallback(async (
+    message: AuthHandoffMessage,
+    acknowledge: () => void | Promise<void>,
+  ) => {
+    if (message.nonce === completedNonce.current && message.secret === completedSecret.current) {
+      try {
+        await acknowledge();
+        clearPendingHandoff(message.nonce);
+        setHandoffError("");
+      } catch (error) {
+        setHandoffError(error instanceof Error ? error.message : "Could not confirm the XState session handoff.");
       }
+      return;
     }
 
-    function receiveAuthSession(event: MessageEvent<unknown>) {
-      if (event.origin !== window.location.origin || !event.data || typeof event.data !== "object" || !("type" in event.data)) return;
-      if (
-        event.data.type !== "xstate-auth-session" ||
-        !("nonce" in event.data) ||
-        typeof event.data.nonce !== "string" ||
-        !("accessToken" in event.data) ||
-        typeof event.data.accessToken !== "string" ||
-        !("refreshToken" in event.data) ||
-        typeof event.data.refreshToken !== "string"
-      ) return;
+    if (
+      message.nonce !== expectedNonce.current ||
+      message.secret !== expectedSecret.current ||
+      handoffInProgress.current
+    ) return;
+    if (!expectedNonceExpiresAt.current || expectedNonceExpiresAt.current <= Date.now()) {
+      clearPendingHandoff(message.nonce);
+      setHandoffError("The sign-in handoff expired. Start sign in again from the Notion embed.");
+      return;
+    }
 
-      const { nonce, accessToken, refreshToken } = event.data;
-      if (nonce === completedNonce.current) {
-        acknowledge(event, nonce);
+    handoffInProgress.current = true;
+    setHandoffPending(true);
+    setHandoffError("");
+    try {
+      const { error } = await supabase.auth.setSession({
+        access_token: message.accessToken,
+        refresh_token: message.refreshToken,
+      });
+      if (error) throw error;
+
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!data.session) throw new Error("The signed-in session could not be restored in this embed.");
+
+      completedNonce.current = message.nonce;
+      completedSecret.current = message.secret;
+      await acknowledge();
+      clearPendingHandoff(message.nonce);
+      setHandoffError("");
+    } catch (error) {
+      setHandoffError(error instanceof Error ? error.message : "Could not restore the signed-in session in this embed.");
+    } finally {
+      handoffInProgress.current = false;
+      setHandoffPending(false);
+    }
+  }, [clearPendingHandoff, supabase]);
+
+  useEffect(() => {
+    const storedHandoff = window.localStorage.getItem(pendingHandoffStorageKey);
+    if (!storedHandoff) return;
+    try {
+      const value: unknown = JSON.parse(storedHandoff);
+      if (
+        value &&
+        typeof value === "object" &&
+        "nonce" in value &&
+        typeof value.nonce === "string" &&
+        /^[\da-f-]{36}$/i.test(value.nonce) &&
+        "secret" in value &&
+        typeof value.secret === "string" &&
+        /^[\da-f-]{36}$/i.test(value.secret) &&
+        "expiresAt" in value &&
+        typeof value.expiresAt === "number" &&
+        value.expiresAt > Date.now()
+      ) {
+        expectedNonce.current = value.nonce;
+        expectedSecret.current = value.secret;
+        expectedNonceExpiresAt.current = value.expiresAt;
+        setHandoffNonce(value.nonce);
+        setHandoffSecret(value.secret);
+      } else {
+        window.localStorage.removeItem(pendingHandoffStorageKey);
+      }
+    } catch {
+      window.localStorage.removeItem(pendingHandoffStorageKey);
+    }
+  }, []);
+
+  useEffect(() => {
+    function receiveAuthSession(event: MessageEvent<unknown>) {
+      const message = event.data;
+      if (event.origin !== window.location.origin || !message || typeof message !== "object" || !("type" in message)) return;
+      if (
+        message.type === "xstate-auth-handoff-ready" &&
+        "nonce" in message &&
+        typeof message.nonce === "string" &&
+        message.nonce === expectedNonce.current &&
+        event.source === openedHandoffWindow.current &&
+        expectedSecret.current &&
+        expectedNonceExpiresAt.current &&
+        expectedNonceExpiresAt.current > Date.now()
+      ) {
+        if (event.source instanceof Window) {
+          event.source.postMessage({
+            type: "xstate-auth-handoff-init",
+            nonce: message.nonce,
+            secret: expectedSecret.current,
+            expiresAt: expectedNonceExpiresAt.current,
+          }, event.origin);
+        }
         return;
       }
-      if (nonce !== expectedNonce.current || handoffInProgress.current) return;
-
-      handoffInProgress.current = true;
-      setHandoffPending(true);
-      setHandoffError("");
-      void (async () => {
-        try {
-          const { error } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          });
-          if (error) throw error;
-
-          const { data, error: sessionError } = await supabase.auth.getSession();
-          if (sessionError) throw sessionError;
-          if (!data.session) throw new Error("The signed-in session could not be restored in this embed.");
-
-          completedNonce.current = nonce;
-          expectedNonce.current = null;
-          acknowledge(event, nonce);
-        } catch (error) {
-          setHandoffError(error instanceof Error ? error.message : "Could not restore the signed-in session in this embed.");
-        } finally {
-          handoffInProgress.current = false;
-          setHandoffPending(false);
+      if (message.type !== "xstate-auth-session" || !isAuthHandoffMessage(message)) return;
+      if (openedHandoffWindow.current && event.source !== openedHandoffWindow.current) return;
+      void acceptHandoffSession(message, () => {
+        if (event.source instanceof Window) {
+          event.source.postMessage({
+            type: "xstate-auth-session-ack",
+            nonce: message.nonce,
+            secret: message.secret,
+          }, event.origin);
         }
-      })();
+      });
     }
 
     window.addEventListener("message", receiveAuthSession);
     return () => window.removeEventListener("message", receiveAuthSession);
-  }, [supabase]);
+  }, [acceptHandoffSession]);
+
+  useEffect(() => {
+    if (!handoffNonce || !handoffSecret) return;
+    const channel = supabase
+      .channel(authHandoffChannelName(handoffNonce, handoffSecret), {
+        config: { broadcast: { self: false }, private: false },
+      })
+      .on("broadcast", { event: "session" }, ({ payload }) => {
+        if (
+          !isAuthHandoffMessage(payload) ||
+          payload.nonce !== handoffNonce ||
+          payload.secret !== handoffSecret
+        ) return;
+        void acceptHandoffSession(payload, async () => {
+          const status = await channel.send({
+            type: "broadcast",
+            event: "session-ack",
+            payload: { nonce: handoffNonce, secret: handoffSecret },
+          });
+          if (status !== "ok") throw new Error("The Notion embed did not confirm the session handoff.");
+        });
+      });
+
+    channel.subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [acceptHandoffSession, handoffNonce, handoffSecret, supabase]);
 
   const value = useMemo<AuthContextValue>(() => ({
     supabase,
@@ -189,7 +360,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     handoffPending,
     handoffError,
     createHandoffUrl,
-  }), [supabase, session, loading, handoffPending, handoffError, createHandoffUrl]);
+    openHandoffWindow,
+  }), [supabase, session, loading, handoffPending, handoffError, createHandoffUrl, openHandoffWindow]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

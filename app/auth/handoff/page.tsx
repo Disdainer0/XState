@@ -3,13 +3,103 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/app/AuthProvider";
-import { sendSessionToOpener } from "@/utils/auth-handoff";
+import { authHandoffSecretStorageKey, sendSessionToOpener, sendSessionViaRealtime } from "@/utils/auth-handoff";
 import AuthPanel from "@/app/AuthPanel";
 
 export default function AuthHandoffPage() {
-  const { session, loading } = useAuth();
+  const { supabase, session, loading } = useAuth();
   const [status, setStatus] = useState("Checking your XState session…");
   const [needsSignIn, setNeedsSignIn] = useState(false);
+  const [handoffSecret, setHandoffSecret] = useState<string | null>(null);
+  const [handoffExpiresAt, setHandoffExpiresAt] = useState<number | null>(null);
+  const [connectionError, setConnectionError] = useState("");
+
+  useEffect(() => {
+    const nonce = new URLSearchParams(window.location.search).get("nonce");
+    if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) return;
+
+    const storageKey = authHandoffSecretStorageKey(nonce);
+    const stored = window.sessionStorage.getItem(storageKey);
+    if (stored) {
+      try {
+        const value: unknown = JSON.parse(stored);
+        if (
+          value &&
+          typeof value === "object" &&
+          "secret" in value &&
+          typeof value.secret === "string" &&
+          /^[\da-f-]{36}$/i.test(value.secret) &&
+          "expiresAt" in value &&
+          typeof value.expiresAt === "number" &&
+          value.expiresAt > Date.now()
+        ) {
+          setHandoffSecret(value.secret);
+          setHandoffExpiresAt(value.expiresAt);
+          return;
+        }
+        window.sessionStorage.removeItem(storageKey);
+      } catch {
+        window.sessionStorage.removeItem(storageKey);
+      }
+    }
+
+    const opener = window.opener;
+    if (!opener) {
+      setConnectionError("This tab is not connected to the Notion embed. Open sign in from inside the embed.");
+      return;
+    }
+
+    let attempts = 0;
+    const requestSecret = () => {
+      attempts += 1;
+      opener.postMessage({ type: "xstate-auth-handoff-ready", nonce }, window.location.origin);
+    };
+    const timeout = window.setTimeout(() => {
+      if (!window.sessionStorage.getItem(storageKey)) {
+        setConnectionError("Could not establish a secure connection to the Notion embed. Open sign in again from Notion.");
+      }
+    }, 11_000);
+    const receiveSecret = (event: MessageEvent<unknown>) => {
+      if (
+        event.origin !== window.location.origin ||
+        event.source !== opener ||
+        !event.data ||
+        typeof event.data !== "object" ||
+        !("type" in event.data) ||
+        event.data.type !== "xstate-auth-handoff-init" ||
+        !("nonce" in event.data) ||
+        event.data.nonce !== nonce ||
+        !("secret" in event.data) ||
+        typeof event.data.secret !== "string" ||
+        !/^[\da-f-]{36}$/i.test(event.data.secret) ||
+        !("expiresAt" in event.data) ||
+        typeof event.data.expiresAt !== "number" ||
+        event.data.expiresAt <= Date.now()
+      ) return;
+
+      const handoffSecretValue = event.data.secret;
+      const expiresAt = event.data.expiresAt;
+      window.sessionStorage.setItem(storageKey, JSON.stringify({ secret: handoffSecretValue, expiresAt }));
+      setHandoffSecret(handoffSecretValue);
+      setHandoffExpiresAt(expiresAt);
+      setConnectionError("");
+      window.clearInterval(interval);
+      window.clearTimeout(timeout);
+      opener.postMessage({ type: "xstate-auth-handoff-initialized", nonce }, window.location.origin);
+    };
+
+    window.addEventListener("message", receiveSecret);
+    const interval = window.setInterval(() => {
+      if (attempts < 20) requestSecret();
+      else window.clearInterval(interval);
+    }, 500);
+    requestSecret();
+    return () => {
+      window.clearInterval(interval);
+      window.clearTimeout(timeout);
+      window.removeEventListener("message", receiveSecret);
+    };
+  }, []);
 
   useEffect(() => {
     if (loading) return;
@@ -30,8 +120,13 @@ export default function AuthHandoffPage() {
       setNeedsSignIn(false);
       return;
     }
-    if (!window.opener) {
-      setStatus("This tab is not connected to the Notion embed. Open sign in from inside the embed.");
+    if (connectionError) {
+      setStatus(connectionError);
+      setNeedsSignIn(false);
+      return;
+    }
+    if (!handoffSecret || !handoffExpiresAt || handoffExpiresAt <= Date.now()) {
+      setStatus("Establishing a secure connection to the Notion embed…");
       setNeedsSignIn(false);
       return;
     }
@@ -41,19 +136,44 @@ export default function AuthHandoffPage() {
     }
 
     setNeedsSignIn(false);
-    setStatus("Signed in. Connecting this session to the Notion embed…");
-    const stopHandoff = sendSessionToOpener(window.opener, nonce, session, (delivered) => {
-      if (delivered) {
-        setStatus("Connected. Returning to XState…");
-        window.setTimeout(() => window.location.replace(returnTo), 700);
-      } else {
-        setStatus("XState could not confirm the session handoff. Keep this tab open and reopen sign in from Notion.");
-      }
-    });
-    return stopHandoff;
-  }, [loading, session]);
+    let active = true;
+    let fallbackStarted = false;
+    let stopRealtimeHandoff: (() => void) | undefined;
+    const finishHandoff = () => {
+      if (!active) return;
+      setStatus("Connected. Returning to XState…");
+      window.setTimeout(() => window.location.replace(returnTo), 700);
+    };
+    const startRealtimeHandoff = () => {
+      if (!active || fallbackStarted) return;
+      fallbackStarted = true;
+      setStatus("Connecting your session securely to the Notion embed…");
+      stopRealtimeHandoff = sendSessionViaRealtime(supabase, nonce, handoffSecret, session, (delivered) => {
+        if (!active) return;
+        if (delivered) finishHandoff();
+        else setStatus("XState could not confirm the session handoff. Keep this tab open and reopen sign in from Notion.");
+      });
+    };
 
-  if (needsSignIn) {
+    let stopWindowHandoff: (() => void) | undefined;
+    if (window.opener) {
+      setStatus("Signed in. Connecting this session to the Notion embed…");
+      stopWindowHandoff = sendSessionToOpener(window.opener, nonce, handoffSecret, session, (delivered) => {
+        if (delivered) finishHandoff();
+        else startRealtimeHandoff();
+      });
+    } else {
+      startRealtimeHandoff();
+    }
+
+    return () => {
+      active = false;
+      stopWindowHandoff?.();
+      stopRealtimeHandoff?.();
+    };
+  }, [connectionError, handoffExpiresAt, handoffSecret, loading, session, supabase]);
+
+  if (needsSignIn && !connectionError) {
     return <AuthPanel variant="welcome" allowGuest={false} />;
   }
 

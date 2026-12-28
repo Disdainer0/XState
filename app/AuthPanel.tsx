@@ -189,6 +189,10 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
           </p>
         )}
         {variant === "welcome" && <button className="auth-guest" onClick={onGuest}>Stay logged out <span aria-hidden="true">→</span></button>}
+        <nav className="auth-policy-links" aria-label="Legal">
+          <Link href="/privacy">Privacy Policy</Link>
+          <Link href="/terms">Terms of Service</Link>
+        </nav>
       </section>
     </div>
   );

@@ -33,6 +33,9 @@ GitHub Actions workflow запускає lint і production build, але не �
 2. У Authentication → URL Configuration задайте Site URL і додайте URL застосунку та `http://localhost:3000/**` до Redirect URLs.
 3. Для Google відкрийте Authentication → Sign In / Providers → Google, увімкніть провайдера та задайте OAuth Client ID і Client Secret. У Google Cloud Console додайте Supabase OAuth callback `https://<project-ref>.supabase.co/auth/v1/callback` до Authorized redirect URIs.
 4. Email-реєстрація використовує підтвердження адреси, якщо воно увімкнене у Supabase. Посилання повертає користувача через `/auth/callback`; URL застосунку має бути дозволений у Redirect URLs.
+5. У Google Cloud → OAuth consent screen вкажіть публічні адреси документів:
+   - Privacy Policy: `https://x-state-puce.vercel.app/privacy`
+   - Terms of Service: `https://x-state-puce.vercel.app/terms`
 
 Гостьовий вибір зберігається локально й не показує екран входу після кожного перезавантаження. Під час першого входу дані поточного браузера копіюються в акаунт; подальші зміни синхронізуються з Supabase. Якщо в акаунті вже є дані, а локальні дані ще не були пов’язані з цим акаунтом, застосунок запропонує об’єднати їх або використати хмарну версію.
 

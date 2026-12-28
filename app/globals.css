@@ -444,6 +444,9 @@ button.square-check { cursor: pointer; }
 .auth-switch { margin: 21px 0 0; color: #a0a3a1; font-size: 12px; text-align: center; }
 .auth-guest { display: block; margin: 23px auto 0; padding: 5px; border: 0; background: transparent; color: #aeb2af; cursor: pointer; font-size: 11px; }
 .auth-guest span { margin-left: 4px; }
+.auth-policy-links { display: flex; justify-content: center; gap: 18px; margin-top: 19px; }
+.auth-policy-links a { color: #858b88; font-size: 10px; text-decoration: underline; text-underline-offset: 3px; }
+.auth-policy-links a:hover { color: #e5e7e3; }
 .auth-error, .account-error { margin: 0; color: #f0a4a4; font-size: 11px; line-height: 1.5; }
 .auth-message { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: #c7ddcb; font-size: 11px; line-height: 1.5; }
 .auth-message svg { flex: 0 0 auto; margin-top: 1px; }
@@ -477,6 +480,21 @@ button.square-check { cursor: pointer; }
 .account-cancel { border-color: #363c45; background: #171a1f; color: #c3c8ce; }
 .account-sync-note { margin: -8px 0 0; color: #929aa5; font-size: 10px; line-height: 1.6; }
 .account-guest .account-actions { margin-top: 1px; }
+.legal-screen { min-height: 100svh; padding: 42px 20px 60px; background: radial-gradient(ellipse at 50% 0%, #1d2020 0%, #0b0c0c 48%, #080909 100%); font-family: Arial, sans-serif; }
+.legal-page { width: min(100%, 790px); margin: 0 auto; padding: 34px clamp(22px, 6vw, 62px) 30px; border: 1px solid rgba(255,255,255,.12); background: rgba(13,14,14,.88); box-shadow: 0 24px 90px rgba(0,0,0,.25); }
+.legal-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 22px; border-bottom: 1px solid #292c2b; }
+.legal-brand { color: #f7f7f7; text-decoration: none; font-family: "Bank Gothic", var(--mono); font-size: 16px; font-weight: 700; letter-spacing: 2px; }
+.legal-home, .legal-footer a { color: #b6bbb8; font-size: 12px; text-underline-offset: 3px; }
+.legal-page > h1 { margin: 34px 0 8px; color: #f3f4f1; font-size: clamp(27px, 5vw, 38px); font-weight: 500; letter-spacing: -.7px; }
+.legal-updated { margin: 0; color: #8f9692; font-size: 12px; }
+.legal-content { padding: 24px 0 30px; color: #c7cbc8; font-size: 14px; line-height: 1.8; }
+.legal-content h2 { margin: 28px 0 8px; color: #f0f1ee; font-size: 18px; font-weight: 500; line-height: 1.4; }
+.legal-content p { margin: 0 0 14px; }
+.legal-content ul { display: grid; gap: 9px; padding-left: 21px; }
+.legal-content li { padding-left: 3px; }
+.legal-content strong { color: #eceeeb; font-weight: 600; }
+.legal-content a { color: #e5e8e4; text-underline-offset: 3px; }
+.legal-footer { display: flex; flex-wrap: wrap; gap: 10px 22px; padding-top: 18px; border-top: 1px solid #292c2b; }
 .account-migration-overlay { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; overflow-y: auto; padding: 22px; background: rgba(3,4,4,.82); backdrop-filter: blur(9px); font-family: Arial, sans-serif; }
 .account-migration-card { display: grid; width: min(100%, 410px); gap: 15px; padding: 30px; border: 1px solid #353a40; background: #101216; box-shadow: 0 24px 90px rgba(0,0,0,.5); }
 .account-migration-card h2 { margin: 0; color: #f2f3f4; font-size: 20px; font-weight: 600; }
@@ -515,6 +533,9 @@ button.square-check { cursor: pointer; }
   .settings-content { padding: 26px 16px 35px; }
   .auth-card { padding: 35px 24px 27px; }
   .account-profile { padding: 14px; }
+  .legal-screen { padding: 16px 12px 32px; }
+  .legal-page { padding: 25px 20px; }
+  .legal-content { font-size: 13px; }
   .settings-heading h1 { font-size: 20px; }
   .theme-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .theme-preview { height: 135px; }

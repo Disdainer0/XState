@@ -66,6 +66,15 @@ function isAuthHandoffDiagnosticMessage(value: unknown): value is AuthHandoffDia
     handoffFailureStages.has(value.stage as AuthHandoffFailureStage);
 }
 
+function isWindowProxy(source: MessageEventSource | null): source is WindowProxy {
+  if (!source || typeof source !== "object") return false;
+  try {
+    return "location" in source && "closed" in source;
+  } catch {
+    return false;
+  }
+}
+
 function isAuthSyncMessage(value: unknown): value is AuthSyncMessage {
   if (!value || typeof value !== "object" || !("type" in value) || value.type !== "session" || !("session" in value)) {
     return false;
@@ -104,7 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const expectedNonce = useRef<string | null>(null);
   const expectedSecret = useRef<string | null>(null);
   const expectedNonceExpiresAt = useRef<number | null>(null);
-  const openedHandoffWindow = useRef<Window | null>(null);
+  const openedHandoffWindow = useRef<WindowProxy | null>(null);
   const handoffHandshakeTimeout = useRef<number | null>(null);
   const completedNonce = useRef<string | null>(null);
   const completedSecret = useRef<string | null>(null);
@@ -358,7 +367,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           console.warn("[XState auth handoff] Ignored a diagnostic from an unexpected browsing context.");
           return;
         }
-        if (event.source instanceof Window) openedHandoffWindow.current = event.source;
+        if (isWindowProxy(event.source)) openedHandoffWindow.current = event.source;
         console.error(`[XState auth handoff] Remote stage failed: ${message.stage}.`);
         setHandoffError(authHandoffFailureMessages[message.stage]);
         return;
@@ -376,8 +385,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           console.warn("[XState auth handoff] Handshake rejected: unexpected browsing context.");
           return;
         }
-        if (!(event.source instanceof Window)) {
-          console.error("[XState auth handoff] Handshake rejected: source is not a window.");
+        if (!isWindowProxy(event.source)) {
+          console.error("[XState auth handoff] Handshake rejected: message source is not a WindowProxy.", {
+            sourceType: event.source === null ? "null" : typeof event.source,
+          });
           setHandoffError(authHandoffFailureMessages.handshake);
           return;
         }
@@ -421,9 +432,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event.origin !== window.location.origin) return;
       if (message.type !== "xstate-auth-session" || !isAuthHandoffMessage(message)) return;
       if (openedHandoffWindow.current && event.source !== openedHandoffWindow.current) return;
-      if (!openedHandoffWindow.current && event.source instanceof Window) openedHandoffWindow.current = event.source;
+      if (!openedHandoffWindow.current && isWindowProxy(event.source)) openedHandoffWindow.current = event.source;
       void acceptHandoffSession(message, () => {
-        if (event.source instanceof Window) {
+        if (isWindowProxy(event.source)) {
           event.source.postMessage({
             type: "xstate-auth-session-ack",
             nonce: message.nonce,

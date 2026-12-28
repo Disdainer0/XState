@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
 import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -24,6 +24,41 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const oauthPopup = useRef<Window | null>(null);
+
+  useEffect(() => {
+    function receiveOAuthCode(event: MessageEvent<unknown>) {
+      if (
+        event.origin !== window.location.origin ||
+        event.source !== oauthPopup.current ||
+        !event.data ||
+        typeof event.data !== "object" ||
+        !("type" in event.data) ||
+        event.data.type !== "xstate-google-oauth-code" ||
+        !("code" in event.data) ||
+        typeof event.data.code !== "string"
+      ) {
+        return;
+      }
+
+      const code = event.data.code;
+      oauthPopup.current?.close();
+      oauthPopup.current = null;
+      setError("");
+      setBusy(true);
+      void supabase.auth.exchangeCodeForSession(code).then(({ error: authError }) => {
+        if (authError) setError(authError.message);
+      }).catch((authError: unknown) => {
+        setError(authError instanceof Error ? authError.message : "Could not complete Google sign in.");
+      }).finally(() => setBusy(false));
+    }
+
+    window.addEventListener("message", receiveOAuthCode);
+    return () => {
+      window.removeEventListener("message", receiveOAuthCode);
+      oauthPopup.current?.close();
+    };
+  }, [supabase]);
 
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
@@ -70,14 +105,35 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
   async function signInWithGoogle() {
     setError("");
     setBusy(true);
+    const embedded = window.self !== window.top;
+    const popup = embedded
+      ? window.open("about:blank", "xstate-google-sign-in", "popup,width=500,height=700")
+      : null;
+
+    if (embedded && !popup) {
+      setError("Allow pop-ups for Notion, then try Google sign in again.");
+      setBusy(false);
+      return;
+    }
+
+    oauthPopup.current = popup;
     try {
-      const { error: authError } = await supabase.auth.signInWithOAuth({
+      const { data, error: authError } = await supabase.auth.signInWithOAuth({
         provider: "google",
-        options: { redirectTo: `${window.location.origin}/auth/callback?next=/` },
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback?next=/${embedded ? "&popup=1" : ""}`,
+          ...(embedded ? { skipBrowserRedirect: true } : {}),
+        },
       });
       if (authError) throw authError;
+      if (embedded) {
+        if (!data.url || !popup) throw new Error("Supabase did not return a Google sign-in URL.");
+        popup.location.href = data.url;
+      }
     } catch (authError) {
       setError(authError instanceof Error ? authError.message : "Google sign in failed. Please try again.");
+      popup?.close();
+      oauthPopup.current = null;
       setBusy(false);
     }
   }

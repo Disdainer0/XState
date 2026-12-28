@@ -238,9 +238,9 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .clock-content { display: flex; width: 100%; flex-direction: column; align-items: center; }
 .clock-greeting { margin: 0 0 0; color: rgba(255,255,255,.92); font-family: var(--ui); font-size: clamp(13px, 1.5vw, 19px); line-height: 1.8; }
 .clock-readout { position: relative; padding: 0; border: 0; background: transparent; color: #fff; cursor: pointer; font-family: var(--ui); font-size: clamp(70px, 9.2vw, 124px); font-weight: 700; letter-spacing: 0; line-height: 1.05; font-variant-numeric: tabular-nums; text-shadow: 0 8px 40px rgba(0,0,0,.2); }
-.animated-counter { display: inline-flex; align-items: baseline; white-space: pre; font-variant-numeric: tabular-nums; }
-.animated-counter-digit { position: relative; display: inline-block; width: 1.08ch; height: 1.16em; overflow: hidden; vertical-align: bottom; }
-.animated-counter-digit > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.animated-counter { display: inline-flex; align-items: baseline; white-space: pre; font: inherit; font-variant-numeric: tabular-nums; line-height: inherit; }
+.animated-counter-digit { display: inline-grid; grid-template-areas: "digit"; vertical-align: baseline; }
+.animated-counter-digit > span { display: inline-block; grid-area: digit; }
 .animated-counter-static { display: inline-block; }
 .clock-readout:hover { color: rgba(255,255,255,.92); }
 .clock-static { cursor: default; }

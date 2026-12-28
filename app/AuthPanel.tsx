@@ -25,17 +25,13 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [isEmbedded, setIsEmbedded] = useState(false);
   const [isHandoffTab, setIsHandoffTab] = useState(false);
-  const [standaloneUrl, setStandaloneUrl] = useState("");
   const standaloneUrlRef = useRef<string | null>(null);
   const oauthStarted = useRef(false);
 
   const prepareStandaloneLink = useCallback(() => {
     if (standaloneUrlRef.current) return;
-    const url = createHandoffUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`);
-    standaloneUrlRef.current = url;
-    setStandaloneUrl(url);
+    standaloneUrlRef.current = createHandoffUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`);
   }, [createHandoffUrl]);
 
   useEffect(() => {
@@ -45,7 +41,6 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
     }
     window.addEventListener("pageshow", resetOAuthAttempt);
     const embedded = window.self !== window.top;
-    setIsEmbedded(embedded);
     const search = new URLSearchParams(window.location.search);
     setIsHandoffTab(window.location.pathname === "/auth/handoff" || search.get("notionAuth") === "1");
     if (embedded) prepareStandaloneLink();
@@ -127,11 +122,6 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
 
   const signInWithGoogle = useCallback(async () => {
     setError("");
-    if (window.self !== window.top) {
-      setIsEmbedded(true);
-      prepareStandaloneLink();
-      return;
-    }
     if (oauthStarted.current) return;
 
     oauthStarted.current = true;
@@ -152,14 +142,19 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
       setError(authError instanceof Error ? authError.message : "Google sign in failed. Please try again.");
       setBusy(false);
     }
-  }, [supabase, getHandoffNextPath, getHandoffNonce, prepareStandaloneLink]);
+  }, [supabase, getHandoffNextPath, getHandoffNonce]);
 
-  function openStandaloneSignIn() {
-    if (!openHandoffWindow(standaloneUrl)) {
-      setError("Allow pop-ups for Notion, then try Google sign in again.");
+  function handleGoogleSignIn() {
+    setError("");
+    if (window.self !== window.top) {
+      prepareStandaloneLink();
+      const handoffUrl = standaloneUrlRef.current;
+      if (!handoffUrl || !openHandoffWindow(handoffUrl)) {
+        setError("Allow new tabs for Notion, then try Google sign in again.");
+      }
       return;
     }
-    setError("");
+    void signInWithGoogle();
   }
 
   return (
@@ -182,14 +177,9 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
 
         {mode !== "forgot" && (
           <>
-            {isEmbedded && standaloneUrl ? (
-              <button className="auth-google" type="button" onClick={openStandaloneSignIn}><GoogleMark />Open XState sign-in in browser</button>
-            ) : (
-            <button className="auth-google" onClick={() => void signInWithGoogle()} disabled={busy}>
-              <GoogleMark /> Увійти через Google
+            <button className="auth-google" type="button" onClick={handleGoogleSignIn} disabled={busy}>
+              <GoogleMark />Sign in with Google
             </button>
-            )}
-            {isEmbedded && <p className="auth-standalone-help">Notion cannot share its browser session with the embedded app. Open XState in a browser tab, choose your Google account, and approve access.</p>}
             <div className="auth-separator"><span>OR</span></div>
           </>
         )}

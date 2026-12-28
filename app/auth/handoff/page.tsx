@@ -1,18 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/app/AuthProvider";
 import { authHandoffSecretStorageKey, sendSessionToOpener, sendSessionViaRealtime } from "@/utils/auth-handoff";
-import AuthPanel from "@/app/AuthPanel";
 
 export default function AuthHandoffPage() {
   const { supabase, session, loading } = useAuth();
   const [status, setStatus] = useState("Checking your XState session…");
-  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [handoffSecret, setHandoffSecret] = useState<string | null>(null);
   const [handoffExpiresAt, setHandoffExpiresAt] = useState<number | null>(null);
   const [connectionError, setConnectionError] = useState("");
+  const oauthStarted = useRef(false);
 
   useEffect(() => {
     const nonce = new URLSearchParams(window.location.search).get("nonce");
@@ -117,25 +116,46 @@ export default function AuthHandoffPage() {
 
     if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) {
       setStatus("This sign-in link is invalid. Return to the Notion embed and open XState sign in again.");
-      setNeedsSignIn(false);
       return;
     }
     if (connectionError) {
       setStatus(connectionError);
-      setNeedsSignIn(false);
       return;
     }
     if (!handoffSecret || !handoffExpiresAt || handoffExpiresAt <= Date.now()) {
       setStatus("Establishing a secure connection to the Notion embed…");
-      setNeedsSignIn(false);
       return;
     }
     if (!session) {
-      setNeedsSignIn(true);
+      if (search.get("oauthReturned") === "1") {
+        setStatus("Google sign-in returned, but XState could not restore the session. Return to Notion and try again.");
+        return;
+      }
+      if (oauthStarted.current) return;
+
+      oauthStarted.current = true;
+      setStatus("Redirecting to Google…");
+      const next = new URL("/auth/handoff", window.location.origin);
+      next.searchParams.set("nonce", nonce);
+      next.searchParams.set("oauthReturned", "1");
+      next.searchParams.set("returnTo", returnTo);
+      const callback = new URL("/auth/callback", window.location.origin);
+      callback.searchParams.set("next", `${next.pathname}${next.search}`);
+      void supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: callback.toString(),
+          queryParams: { prompt: "select_account" },
+        },
+      }).then(({ error }) => {
+        if (error) throw error;
+      }).catch((error: unknown) => {
+        oauthStarted.current = false;
+        setStatus(`Could not start Google sign in: ${error instanceof Error ? error.message : "Unknown error"}`);
+      });
       return;
     }
 
-    setNeedsSignIn(false);
     let active = true;
     let fallbackStarted = false;
     let stopRealtimeHandoff: (() => void) | undefined;
@@ -172,10 +192,6 @@ export default function AuthHandoffPage() {
       stopRealtimeHandoff?.();
     };
   }, [connectionError, handoffExpiresAt, handoffSecret, loading, session, supabase]);
-
-  if (needsSignIn && !connectionError) {
-    return <AuthPanel variant="welcome" allowGuest={false} />;
-  }
 
   return (
     <main className="auth-screen">

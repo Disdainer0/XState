@@ -230,15 +230,18 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 
 /* XState focus workspace */
 .focus-app { position: relative; min-height: 100svh; overflow: hidden; isolation: isolate; background: #030303; color: #f6f6f6; font-family: var(--ui); }
-.focus-app::before { position: absolute; z-index: -2; inset: 0; content: ""; background: var(--workspace-image) center / cover no-repeat; animation: scene-soft-arrive 1.1s ease-out both; }
+.focus-app::before { position: absolute; z-index: -2; inset: 0; content: ""; background: var(--workspace-image) center / cover no-repeat; animation: scene-soft-arrive .72s ease-out both; }
 .focus-backdrop { position: absolute; z-index: -1; inset: 0; background: linear-gradient(180deg, rgba(0,0,0,.58), rgba(0,0,0,.34) 40%, rgba(0,0,0,.68)); }
-.focus-topbar { position: absolute; z-index: 3; top: 0; right: 0; left: 0; display: flex; min-height: 88px; align-items: flex-start; justify-content: space-between; padding: 26px 2.5vw; animation: workspace-enter .58s cubic-bezier(.22,1,.36,1) .06s both; }
+.focus-topbar { position: absolute; z-index: 3; top: 0; right: 0; left: 0; display: flex; min-height: 88px; align-items: flex-start; justify-content: space-between; padding: 26px 2.5vw; animation: workspace-enter .42s cubic-bezier(.22,1,.36,1) .04s both; }
 .quote-button { max-width: 470px; padding: 0; border: 0; background: transparent; color: rgba(255,255,255,.92); cursor: pointer; font-family: var(--ui); font-size: clamp(13px, 1.15vw, 17px); line-height: 1.55; text-align: right; }
 .clock-center { position: absolute; top: 50%; left: 50%; display: flex; width: min(720px, 90vw); flex-direction: column; align-items: center; transform: translate(-50%,-50%); text-align: center; }
 .clock-content { display: flex; width: 100%; flex-direction: column; align-items: center; }
 .clock-greeting { margin: 0 0 0; color: rgba(255,255,255,.92); font-family: var(--ui); font-size: clamp(13px, 1.5vw, 19px); line-height: 1.8; }
 .clock-readout { position: relative; padding: 0; border: 0; background: transparent; color: #fff; cursor: pointer; font-family: var(--ui); font-size: clamp(70px, 9.2vw, 124px); font-weight: 700; letter-spacing: 0; line-height: 1.05; font-variant-numeric: tabular-nums; text-shadow: 0 8px 40px rgba(0,0,0,.2); }
-.clock-readout span { display: inline-block; }
+.animated-counter { display: inline-flex; align-items: baseline; white-space: pre; font-variant-numeric: tabular-nums; }
+.animated-counter-digit { position: relative; display: inline-block; width: .62em; height: 1.1em; overflow: hidden; vertical-align: bottom; }
+.animated-counter-digit > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.animated-counter-static { display: inline-block; }
 .clock-readout:hover { color: rgba(255,255,255,.92); }
 .clock-static { cursor: default; }
 .clock-static:hover { color: #fff; }
@@ -251,13 +254,13 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .clock-control { width: 34px; padding: 0; }
 .clock-control-main:hover, .clock-control:hover { background: rgba(255,255,255,.13); }
 .floating-dock { position: fixed; z-index: 8; bottom: 32px; display: flex; align-items: center; gap: 6px; }
-.dock-left { left: 2.5vw; animation: workspace-enter .58s cubic-bezier(.22,1,.36,1) .12s both; }
-.dock-right { right: 2.5vw; animation: workspace-enter .58s cubic-bezier(.22,1,.36,1) .18s both; }
+.dock-left { left: 2.5vw; animation: workspace-enter .42s cubic-bezier(.22,1,.36,1) .07s both; }
+.dock-right { right: 2.5vw; animation: workspace-enter .42s cubic-bezier(.22,1,.36,1) .1s both; }
 .floating-dock button { display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 1px solid rgba(255,255,255,.04); border-radius: 10px; background: rgba(32,34,36,.72); color: rgba(255,255,255,.62); cursor: pointer; backdrop-filter: blur(14px); transition: color .16s, background .16s, transform .16s; }
 .floating-dock button:hover { transform: translateY(-2px); background: rgba(58,60,62,.86); color: #fff; }
 .floating-dock .dock-active { background: #f5f5f5; color: #121212; }
 .floating-dock .dock-active:hover { background: #fff; color: #050505; }
-.panel-scrim { position: fixed; z-index: 4; inset: 0; border: 0; background: rgba(0,0,0,.16); cursor: default; }
+.panel-scrim { position: fixed; z-index: 4; inset: 0; border: 0; background: rgba(0,0,0,.22); cursor: default; }
 .floating-panel { position: fixed; z-index: 6; overflow: hidden; border: 1px solid #29303c; border-radius: 14px; background: #101722; box-shadow: 0 24px 80px rgba(0,0,0,.36); color: #f1f2f5; font-family: Arial, sans-serif; }
 .task-card { bottom: 78px; left: 2.5vw; width: min(500px, calc(100vw - 40px)); }
 .panel-titlebar { display: flex; min-height: 64px; align-items: center; gap: 12px; padding: 0 18px; border-bottom: 1px solid #29303c; }
@@ -412,13 +415,14 @@ button.square-check { cursor: pointer; }
 .preset-dots .preset-dot-active { background: #fff; box-shadow: 0 0 9px 2px rgba(255,255,255,.65); transform: scale(1.35); }
 .clock-center:has(.preset-dots) .clock-readout { margin-top: 20px; }
 .clock-hidden { display: none; }
-.ambient-clock { position: fixed; z-index: 3; top: 118px; right: 5vw; display: flex; flex-direction: column; align-items: flex-end; color: white; animation: workspace-enter .58s cubic-bezier(.22,1,.36,1) both; }
+.ambient-clock { position: fixed; z-index: 3; top: 118px; right: 5vw; display: flex; flex-direction: column; align-items: flex-end; color: white; animation: workspace-enter .42s cubic-bezier(.22,1,.36,1) both; }
 .ambient-clock span { font-size: 8px; letter-spacing: 1px; }
 .ambient-clock strong { margin: 8px 0; padding: 12px 16px; border: 1px solid rgba(255,255,255,.35); border-radius: 6px; background: rgba(0,0,0,.2); font-family: var(--mono); font-size: 48px; line-height: 1; }
 .ambient-clock button { display: grid; width: 34px; height: 34px; place-items: center; border: 0; background: transparent; color: white; cursor: pointer; }
 
 .auth-screen { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; overflow-y: auto; padding: 28px 18px; background: radial-gradient(ellipse at 50% 0%, #1d2020 0%, #0b0c0c 48%, #080909 100%); font-family: Arial, sans-serif; }
-.auth-screen-dialog { background: rgba(3,4,4,.76); backdrop-filter: blur(8px); }
+.auth-screen-dialog { background: rgba(3,4,4,.76); backdrop-filter: blur(8px); animation: auth-overlay-arrive .24s ease-out both; }
+.auth-screen-dialog .auth-card { animation: workspace-enter .28s cubic-bezier(.22,1,.36,1) both; }
 .auth-card { position: relative; width: min(100%, 420px); padding: 38px 36px 30px; border: 1px solid rgba(255,255,255,.13); background: rgba(13,14,14,.96); box-shadow: 0 24px 90px rgba(0,0,0,.42); }
 .auth-brand { display: block; width: fit-content; margin: 0 auto 34px; color: #f7f7f7; text-decoration: none; font-family: "Bank Gothic", var(--mono); font-size: 17px; font-weight: 700; letter-spacing: 2px; }
 .auth-card h1 { margin: 0; color: #f5f5f2; font-size: 23px; font-weight: 500; letter-spacing: -.35px; text-align: center; }
@@ -497,8 +501,9 @@ button.square-check { cursor: pointer; }
 .legal-content a { color: #e5e8e4; text-underline-offset: 3px; }
 .legal-footer { display: flex; flex-wrap: wrap; gap: 10px 22px; padding-top: 18px; border-top: 1px solid #292c2b; }
 @keyframes shell-arrive { from { opacity: 0; } to { opacity: 1; } }
-@keyframes scene-soft-arrive { from { opacity: .45; filter: blur(5px); } to { opacity: 1; filter: blur(0); } }
-@keyframes workspace-enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes scene-soft-arrive { from { opacity: .55; transform: scale(1.035); } to { opacity: 1; transform: scale(1); } }
+@keyframes workspace-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes auth-overlay-arrive { from { opacity: 0; } to { opacity: 1; } }
 
 @media (max-width: 760px) {
   .focus-topbar { min-height: 70px; padding: 20px 18px; }

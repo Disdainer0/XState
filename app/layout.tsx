@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import Providers from "./providers";
 
 export const metadata: Metadata = {
   title: "XState - Enter your state.",
@@ -16,7 +17,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="uk">
-      <body className="app-shell">{children}</body>
+      <body className="app-shell"><Providers>{children}</Providers></body>
     </html>
   );
 }

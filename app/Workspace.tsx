@@ -8,12 +8,10 @@ import {
   Plus, Quote, RotateCcw, Settings, Share2, ShieldCheck, SkipForward, Sun, Timer, Trash2,
   Upload, UserCircle, Users, Volume2, VolumeX, X, Sparkles, PlayCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { User } from "@supabase/supabase-js";
-import { useWorkspaceStore } from "@/store/useWorkspaceStore";
-import { createClient } from "@/utils/supabase/client";
-import { applyWorkspaceBackup, createWorkspaceBackup, mergeWorkspaceBackups, parseWorkspaceBackup, type WorkspaceBackup } from "@/utils/workspace-backup";
-import { sendSessionToOpener } from "@/utils/auth-handoff";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "./AuthProvider";
+import { useWorkspaceStore, workspaceDirtyStorageKey } from "@/store/useWorkspaceStore";
+import { applyWorkspaceBackup, archiveWorkspaceBackup, createWorkspaceBackup, hasWorkspaceData, isCurrentWorkspaceBackup, mergeWorkspaceBackups, parseWorkspaceBackup, readWorkspaceRecoveryBackups, removeWorkspaceRecoveryBackup, type WorkspaceBackup, type WorkspaceRecoveryBackup } from "@/utils/workspace-backup";
 import AuthPanel from "./AuthPanel";
 import NoteEditor from "./NoteEditor";
 import { customWallpapers } from "./custom-wallpapers.generated";
@@ -116,12 +114,11 @@ function formatClock(date: Date, use24Hour: boolean) {
 }
 
 export default function Workspace() {
-  const supabase = useMemo(() => createClient(), []);
+  const { supabase, user, loading: authLoading } = useAuth();
   const [panel, setPanel] = useState<PanelName>(null);
   const [settingSection, setSettingSection] = useState<SettingName>("Themes");
-  const [user, setUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
   const [guestAccepted, setGuestAccepted] = useState(false);
+  const [guestModeReady, setGuestModeReady] = useState(false);
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authDialogMode, setAuthDialogMode] = useState<"signup" | "login">("signup");
   const [workspaceReadyFor, setWorkspaceReadyFor] = useState<string | null>(null);
@@ -132,29 +129,22 @@ export default function Workspace() {
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [nameEditing, setNameEditing] = useState(false);
   const [accountBusy, setAccountBusy] = useState(false);
+  const [recoveryBackups, setRecoveryBackups] = useState<WorkspaceRecoveryBackup[]>([]);
   const [musicTab, setMusicTab] = useState("Sounds");
   const [sceneCategory, setSceneCategory] = useState("All");
   const [selectedMusic, setSelectedMusic] = useState("");
-  const [activeScene, setActiveScene] = useState(0);
-  const [customBackground, setCustomBackground] = useState("");
   const [focusView, setFocusView] = useState(false);
   const [focusSelectionView, setFocusSelectionView] = useState(false);
   const [ambientView, setAmbientView] = useState(false);
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerMode, setTimerMode] = useState<"focus" | "break">("focus");
   const [themeMode, setThemeMode] = useState("Home");
-  const [focusMinutes, setFocusMinutes] = useState(30);
-  const [breakMinutes, setBreakMinutes] = useState(5);
   const [secondsLeft, setSecondsLeft] = useState(30 * 60);
   const [ambientSecondsLeft, setAmbientSecondsLeft] = useState(30 * 60);
   const [ambientTimerRunning, setAmbientTimerRunning] = useState(false);
   const [clock, setClock] = useState<Date | null>(null);
-  const [use24Hour, setUse24Hour] = useState(true);
-  const [showGreeting, setShowGreeting] = useState(true);
-  const [greetingName, setGreetingName] = useState("there");
   const [quoteIndex, setQuoteIndex] = useState(0);
   const [taskDraft, setTaskDraft] = useState("");
-  const [note, setNote] = useState("");
   const [noteText, setNoteText] = useState("");
   const [localTrack, setLocalTrack] = useState("");
   const [shareMessage, setShareMessage] = useState("");
@@ -166,6 +156,16 @@ export default function Workspace() {
   const lastRemoteUpdatedAtRef = useRef<number | null>(null);
   const tasks = useWorkspaceStore((state) => state.tasks);
   const completedSessions = useWorkspaceStore((state) => state.completedSessions);
+  const activeScene = useWorkspaceStore((state) => state.preferences.activeScene);
+  const customBackground = useWorkspaceStore((state) => state.preferences.customBackground);
+  const use24Hour = useWorkspaceStore((state) => state.preferences.clock24Hour);
+  const showGreeting = useWorkspaceStore((state) => state.preferences.showGreeting);
+  const greetingName = useWorkspaceStore((state) => state.preferences.greetingName);
+  const note = useWorkspaceStore((state) => state.preferences.noteHtml);
+  const focusMinutes = useWorkspaceStore((state) => state.preferences.focusMinutes);
+  const breakMinutes = useWorkspaceStore((state) => state.preferences.breakMinutes);
+  const preferences = useWorkspaceStore((state) => state.preferences);
+  const updatePreferences = useWorkspaceStore((state) => state.updatePreferences);
   const addTask = useWorkspaceStore((state) => state.addTask);
   const toggleTask = useWorkspaceStore((state) => state.toggleTask);
   const removeTask = useWorkspaceStore((state) => state.removeTask);
@@ -177,29 +177,42 @@ export default function Workspace() {
 
   const applyWorkspaceToView = useCallback((backup: WorkspaceBackup) => {
     applyWorkspaceBackup(backup);
-    const saved = backup.local;
-    const savedNote = saved["xstate-note"] ?? "";
-    const savedScene = Number(saved["xstate-scene"]);
-    setGreetingName(saved["xstate-name"] || "there");
-    setNote(savedNote);
-    setNoteText(new DOMParser().parseFromString(savedNote, "text/html").body.textContent ?? "");
-    setActiveScene(Number.isInteger(savedScene) && savedScene >= 0 && savedScene < scenes.length ? savedScene : 0);
-    setCustomBackground(saved["xstate-custom-background"] ?? "");
-    setUse24Hour(saved["xstate-clock-24h"] !== "false");
-  }, []);
+    const scene = backup.preferences.activeScene;
+    if (scene >= scenes.length) updatePreferences({ activeScene: 0 });
+    setNoteText(new DOMParser().parseFromString(backup.preferences.noteHtml, "text/html").body.textContent ?? "");
+  }, [updatePreferences]);
 
   const receiveWorkspaceUpdate = useCallback((value: unknown, updatedAt?: string) => {
     const backup = parseWorkspaceBackup(value);
     const signature = JSON.stringify(backup);
+    const localBackup = createWorkspaceBackup();
+    const localSignature = JSON.stringify(localBackup);
     const timestamp = updatedAt ? Date.parse(updatedAt) : null;
     if (timestamp !== null && Number.isFinite(timestamp) && lastRemoteUpdatedAtRef.current !== null &&
       timestamp < lastRemoteUpdatedAtRef.current) return;
 
-    if (signature === lastSyncedWorkspaceRef.current || signature === JSON.stringify(createWorkspaceBackup())) {
+    if (signature === localSignature) {
       lastSyncedWorkspaceRef.current = signature;
+      localStorage.removeItem(workspaceDirtyStorageKey);
       if (timestamp !== null && Number.isFinite(timestamp)) {
         lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current ?? timestamp, timestamp);
       }
+      return;
+    }
+
+    if (signature === lastSyncedWorkspaceRef.current) {
+      if (timestamp !== null && Number.isFinite(timestamp)) {
+        lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current ?? timestamp, timestamp);
+      }
+      return;
+    }
+
+    if (userId && lastSyncedWorkspaceRef.current !== null &&
+      localSignature !== lastSyncedWorkspaceRef.current &&
+      (hasWorkspaceData(localBackup) || localStorage.getItem(workspaceDirtyStorageKey) === "true")) {
+      setPendingMigration((current) => current
+        ? { ...current, account: backup }
+        : { userId, account: backup, local: localBackup });
       return;
     }
 
@@ -207,58 +220,33 @@ export default function Workspace() {
     if (timestamp !== null && Number.isFinite(timestamp)) lastRemoteUpdatedAtRef.current = timestamp;
     applyWorkspaceToView(backup);
     setAccountError("");
-  }, [applyWorkspaceToView]);
+  }, [applyWorkspaceToView, userId]);
 
   useEffect(() => {
-    const isAuthHandoffTab = new URLSearchParams(window.location.search).get("notionAuth") === "1";
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (
-        event === "INITIAL_SESSION" ||
-        event === "SIGNED_IN" ||
-        event === "SIGNED_OUT" ||
-        event === "TOKEN_REFRESHED" ||
-        event === "USER_UPDATED" ||
-        event === "PASSWORD_RECOVERY"
-      ) {
-        const nextUser = session?.user ?? null;
-        setUser(nextUser);
-        if (nextUser) {
-          localStorage.removeItem("xstate-guest-mode");
-          setGuestAccepted(false);
-          setAuthDialogOpen(false);
-          setDisplayNameDraft(String(nextUser.user_metadata.full_name ?? nextUser.user_metadata.name ?? ""));
-        } else {
-          localStorage.removeItem("xstate-active-account");
-          setGuestAccepted(!isAuthHandoffTab && localStorage.getItem("xstate-guest-mode") === "true");
-        }
+    const isLegacyHandoffTab = new URLSearchParams(window.location.search).get("notionAuth") === "1";
+    const isGuest = localStorage.getItem("xstate-guest-mode") === "true";
+    setGuestAccepted(!isLegacyHandoffTab && isGuest);
+    setGuestModeReady(true);
+    function syncGuestMode(event: StorageEvent) {
+      if (!isLegacyHandoffTab && event.key === "xstate-guest-mode") {
+        setGuestAccepted(event.newValue === "true");
       }
-      setAuthLoading(false);
-    });
-
-    return () => subscription.unsubscribe();
-  }, [supabase]);
+    }
+    window.addEventListener("storage", syncGuestMode);
+    try {
+      setRecoveryBackups(readWorkspaceRecoveryBackups());
+    } catch (error) {
+      setAccountError(`Could not read local recovery data: ${error instanceof Error ? error.message : "Unknown error"}`);
+    }
+    return () => window.removeEventListener("storage", syncGuestMode);
+  }, []);
 
   useEffect(() => {
-    if (!userId || !window.opener) return;
-    const search = new URLSearchParams(window.location.search);
-    const nonce = search.get("notionAuth") === "1" ? search.get("handoffNonce") : null;
-    if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) return;
-
-    let cancelled = false;
-    let stopHandoff: (() => void) | undefined;
-    void supabase.auth.getSession().then(({ data, error }) => {
-      if (cancelled || error || !data.session) return;
-      stopHandoff = sendSessionToOpener(window.opener!, nonce, data.session, (delivered) => {
-        if (!cancelled && !delivered) {
-          setAccountError("Your browser is signed in, but the Notion embed did not confirm the session handoff.");
-        }
-      });
-    });
-    return () => {
-      cancelled = true;
-      stopHandoff?.();
-    };
-  }, [supabase, userId]);
+    if (user) {
+      setDisplayNameDraft(String(user.user_metadata.full_name ?? user.user_metadata.name ?? ""));
+      setAuthDialogOpen(false);
+    }
+  }, [user]);
 
   useEffect(() => {
     if (!userId) {
@@ -293,18 +281,19 @@ export default function Workspace() {
       try {
         let backup;
         let updatedAt = data?.updated_at;
+        let needsBackupUpgrade = false;
         if (data) {
           const accountBackup = parseWorkspaceBackup(data.data);
           const localBackup = createWorkspaceBackup();
-          const lastAccountId = localStorage.getItem("xstate-active-account");
-          const hasLocalData = localBackup.tasks.length > 0 ||
-            localBackup.completedSessions > 0 ||
-            Object.keys(localBackup.local).length > 0;
-          if (lastAccountId !== accountUserId && hasLocalData) {
+          const localDiffersFromCloud = JSON.stringify(localBackup) !== JSON.stringify(accountBackup);
+          const samePreviouslyActiveAccount = localStorage.getItem("xstate-active-account") === accountUserId;
+          const hasPendingLocalChanges = localStorage.getItem(workspaceDirtyStorageKey) === "true";
+          if (localDiffersFromCloud && (hasWorkspaceData(localBackup) || samePreviouslyActiveAccount || hasPendingLocalChanges)) {
             setPendingMigration({ userId: accountUserId, account: accountBackup, local: localBackup });
             return;
           }
           backup = accountBackup;
+          needsBackupUpgrade = !isCurrentWorkspaceBackup(data.data);
         } else {
           backup = createWorkspaceBackup();
           const { data: saved, error: saveError } = await supabase
@@ -314,11 +303,14 @@ export default function Workspace() {
             .single();
           if (saveError) throw saveError;
           updatedAt = saved.updated_at;
+          localStorage.removeItem(workspaceDirtyStorageKey);
         }
         if (cancelled) return;
         applyWorkspaceToView(backup);
         localStorage.setItem("xstate-active-account", accountUserId);
-        lastSyncedWorkspaceRef.current = JSON.stringify(backup);
+        localStorage.setItem("xstate-workspace-owner", accountUserId);
+        localStorage.removeItem(workspaceDirtyStorageKey);
+        lastSyncedWorkspaceRef.current = needsBackupUpgrade ? null : JSON.stringify(backup);
         const parsedUpdatedAt = updatedAt ? Date.parse(updatedAt) : null;
         lastRemoteUpdatedAtRef.current = parsedUpdatedAt !== null && Number.isFinite(parsedUpdatedAt) ? parsedUpdatedAt : null;
         setAccountError("");
@@ -388,7 +380,7 @@ export default function Workspace() {
   }, [supabase, userId, workspaceReadyFor, receiveWorkspaceUpdate]);
 
   useEffect(() => {
-    if (!userId || workspaceReadyFor !== userId) return;
+    if (!userId || workspaceReadyFor !== userId || pendingMigration) return;
     const backup = createWorkspaceBackup();
     const signature = JSON.stringify(backup);
     if (signature === lastSyncedWorkspaceRef.current) return;
@@ -406,6 +398,10 @@ export default function Workspace() {
             return;
           }
           lastSyncedWorkspaceRef.current = signature;
+          if (JSON.stringify(createWorkspaceBackup()) === signature) {
+            localStorage.removeItem(workspaceDirtyStorageKey);
+            localStorage.setItem("xstate-workspace-owner", userId);
+          }
           const updatedAt = Date.parse(data.updated_at);
           if (Number.isFinite(updatedAt)) {
             lastRemoteUpdatedAtRef.current = Math.max(lastRemoteUpdatedAtRef.current ?? updatedAt, updatedAt);
@@ -414,7 +410,7 @@ export default function Workspace() {
         });
     }, 700);
     return () => window.clearTimeout(timeout);
-  }, [supabase, userId, workspaceReadyFor, tasks, completedSessions, greetingName, note, activeScene, customBackground, use24Hour]);
+  }, [supabase, userId, workspaceReadyFor, pendingMigration, tasks, completedSessions, preferences]);
 
   useEffect(() => {
     const tick = () => setClock(new Date());
@@ -424,20 +420,8 @@ export default function Workspace() {
   }, []);
 
   useEffect(() => {
-    const savedName = localStorage.getItem("xstate-name");
-    const savedNote = localStorage.getItem("xstate-note");
-    const savedScene = Number(localStorage.getItem("xstate-scene"));
-    const savedBackground = localStorage.getItem("xstate-custom-background");
-    const saved24Hour = localStorage.getItem("xstate-clock-24h");
-    if (savedName) setGreetingName(savedName);
-    if (savedBackground) setCustomBackground(savedBackground);
-    if (savedNote) {
-      setNote(savedNote);
-      setNoteText(new DOMParser().parseFromString(savedNote, "text/html").body.textContent ?? "");
-    }
-    if (Number.isInteger(savedScene) && savedScene >= 0 && savedScene < scenes.length) setActiveScene(savedScene);
-    if (saved24Hour !== null) setUse24Hour(saved24Hour === "true");
-  }, []);
+    setNoteText(new DOMParser().parseFromString(note, "text/html").body.textContent ?? "");
+  }, [note]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -484,34 +468,69 @@ export default function Workspace() {
   async function chooseWorkspaceMigration(mergeLocal: boolean) {
     if (!pendingMigration || pendingMigration.userId !== userId) return;
     setMigrationBusy(true);
-    const backup = mergeLocal
-      ? mergeWorkspaceBackups(pendingMigration.account, pendingMigration.local)
-      : pendingMigration.account;
-    if (mergeLocal) {
-      const { error } = await supabase
-        .from("user_workspaces")
-        .upsert({ user_id: pendingMigration.userId, data: backup }, { onConflict: "user_id" });
-      if (error) {
-        setAccountError(`Could not merge local data: ${error.message}`);
-        setMigrationBusy(false);
-        return;
-      }
-    }
-    applyWorkspaceBackup(backup);
-    localStorage.setItem("xstate-active-account", pendingMigration.userId);
-    const saved = backup.local;
-    const savedNote = saved["xstate-note"] ?? "";
-    const savedScene = Number(saved["xstate-scene"]);
-    setGreetingName(saved["xstate-name"] || "there");
-    setNote(savedNote);
-    setNoteText(new DOMParser().parseFromString(savedNote, "text/html").body.textContent ?? "");
-    setActiveScene(Number.isInteger(savedScene) && savedScene >= 0 && savedScene < scenes.length ? savedScene : 0);
-    setCustomBackground(saved["xstate-custom-background"] ?? "");
-    setUse24Hour(saved["xstate-clock-24h"] !== "false");
     setAccountError("");
-    setWorkspaceReadyFor(pendingMigration.userId);
-    setPendingMigration(null);
-    setMigrationBusy(false);
+    try {
+      const backup = mergeLocal
+        ? mergeWorkspaceBackups(pendingMigration.account, pendingMigration.local)
+        : pendingMigration.account;
+      if (!mergeLocal) {
+        const sourceUserId = localStorage.getItem("xstate-workspace-owner");
+        setRecoveryBackups(archiveWorkspaceBackup(pendingMigration.local, sourceUserId));
+      }
+      const { data, error } = await supabase
+        .from("user_workspaces")
+        .upsert({ user_id: pendingMigration.userId, data: backup }, { onConflict: "user_id" })
+        .select("updated_at")
+        .single();
+      if (error) throw error;
+
+      applyWorkspaceToView(backup);
+      localStorage.setItem("xstate-active-account", pendingMigration.userId);
+      localStorage.setItem("xstate-workspace-owner", pendingMigration.userId);
+      localStorage.removeItem(workspaceDirtyStorageKey);
+      lastSyncedWorkspaceRef.current = JSON.stringify(backup);
+      const updatedAt = Date.parse(data.updated_at);
+      lastRemoteUpdatedAtRef.current = Number.isFinite(updatedAt) ? updatedAt : null;
+      localStorage.setItem("xstate-workspace-owner", userId);
+      setWorkspaceReadyFor(pendingMigration.userId);
+      setPendingMigration(null);
+    } catch (error) {
+      setAccountError(`Could not resolve workspace data: ${error instanceof Error ? error.message : "Unknown error"}`);
+    } finally {
+      setMigrationBusy(false);
+    }
+  }
+
+  async function restoreRecoveryBackup(archive: WorkspaceRecoveryBackup) {
+    if (userId && workspaceReadyFor !== userId) return;
+    if (archive.sourceUserId && userId && archive.sourceUserId !== userId &&
+      !window.confirm("This saved workspace came from a different account. Import its data into the current account?")) return;
+
+    setAccountBusy(true);
+    setAccountError("");
+    try {
+      const backup = mergeWorkspaceBackups(createWorkspaceBackup(), archive.backup);
+      if (userId) {
+        const { data, error } = await supabase
+          .from("user_workspaces")
+          .upsert({ user_id: userId, data: backup }, { onConflict: "user_id" })
+          .select("updated_at")
+          .single();
+        if (error) throw error;
+        lastSyncedWorkspaceRef.current = JSON.stringify(backup);
+        const updatedAt = Date.parse(data.updated_at);
+        lastRemoteUpdatedAtRef.current = Number.isFinite(updatedAt) ? updatedAt : null;
+      }
+      applyWorkspaceToView(backup);
+      removeWorkspaceRecoveryBackup(archive.id);
+      setRecoveryBackups(readWorkspaceRecoveryBackups());
+      localStorage.removeItem(workspaceDirtyStorageKey);
+      setAccountError("");
+    } catch (error) {
+      setAccountError(`Could not restore saved workspace data: ${error instanceof Error ? error.message : "Unknown error"}`);
+    } finally {
+      setAccountBusy(false);
+    }
   }
 
   async function saveDisplayName() {
@@ -626,11 +645,8 @@ export default function Workspace() {
   }
 
   function selectScene(index: number) {
-    setActiveScene(index);
-    setCustomBackground("");
+    updatePreferences({ activeScene: index, customBackground: "" });
     setBackgroundError("");
-    localStorage.removeItem("xstate-custom-background");
-    localStorage.setItem("xstate-scene", String(index));
   }
 
   function uploadBackground(file?: File) {
@@ -643,12 +659,7 @@ export default function Workspace() {
         setBackgroundError("Could not load this image.");
         return;
       }
-      setCustomBackground(reader.result);
-      try {
-        localStorage.setItem("xstate-custom-background", reader.result);
-      } catch {
-        setBackgroundError("Image applied, but could not be saved. Try a smaller image.");
-      }
+      updatePreferences({ customBackground: reader.result });
     });
     reader.readAsDataURL(file);
   }
@@ -700,19 +711,16 @@ export default function Workspace() {
   }
 
   function updateNote(html: string, text: string) {
-    setNote(html);
+    updatePreferences({ noteHtml: html });
     setNoteText(text);
-    localStorage.setItem("xstate-note", html);
   }
 
   function updateGreeting(value: string) {
-    setGreetingName(value);
-    localStorage.setItem("xstate-name", value);
+    updatePreferences({ greetingName: value });
   }
 
   function updateClockPreference(value: boolean) {
-    setUse24Hour(value);
-    localStorage.setItem("xstate-clock-24h", String(value));
+    updatePreferences({ clock24Hour: value });
   }
 
   async function shareWorkspace() {
@@ -725,13 +733,20 @@ export default function Workspace() {
   }
 
   const visibleScenes = scenes.filter((scene) => sceneCategory === "All" || scene.category === sceneCategory);
+  const latestRecoveryBackup = recoveryBackups[recoveryBackups.length - 1];
+  const recoveryAction = latestRecoveryBackup && <div className="account-recovery">
+    <p>{recoveryBackups.length} saved local {recoveryBackups.length === 1 ? "snapshot" : "snapshots"} available.</p>
+    <button className="plain-setting" disabled={accountBusy || (!!userId && workspaceReadyFor !== userId)} onClick={() => void restoreRecoveryBackup(latestRecoveryBackup)}>
+      <RotateCcw size={14} /> RESTORE MOST RECENT SNAPSHOT
+    </button>
+  </div>;
 
-  if (authLoading) {
+  if (authLoading || !guestModeReady) {
     return <main className="auth-screen"><p className="auth-loading">Loading your workspace…</p></main>;
   }
 
   if (!user && !guestAccepted) {
-    return <AuthPanel supabase={supabase} variant="welcome" onGuest={continueAsGuest} />;
+    return <AuthPanel variant="welcome" onGuest={continueAsGuest} />;
   }
 
   return (
@@ -755,7 +770,7 @@ export default function Workspace() {
             exit={{ opacity: 0, y: -12 }}
             transition={{ duration: 0.38, ease: [0.22, 1, 0.36, 1] }}
           >
-            {focusSelectionView && <div className="focus-prompt"><h1>{focusView ? "Session progress" : "What do you want to focus on?"}</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); setFocusMinutes(30); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(5); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); setBreakMinutes(15); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed${timerRunning && timerMode === "focus" ? ", focus session active" : ""} in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={`${index < completedSessions % 4 ? "preset-dot-complete" : ""} ${timerRunning && timerMode === "focus" && index === completedSessions % 4 ? "preset-dot-active" : ""}`} />)}</span></div>}
+            {focusSelectionView && <div className="focus-prompt"><h1>{focusView ? "Session progress" : "What do you want to focus on?"}</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); updatePreferences({ focusMinutes: 30 }); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 5 }); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 15 }); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed${timerRunning && timerMode === "focus" ? ", focus session active" : ""} in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={`${index < completedSessions % 4 ? "preset-dot-complete" : ""} ${timerRunning && timerMode === "focus" && index === completedSessions % 4 ? "preset-dot-active" : ""}`} />)}</span></div>}
             {showGreeting && !focusSelectionView && !focusView && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
             {!focusSelectionView && !focusView ? (
               <div className="clock-readout clock-static" aria-label="Current time">
@@ -845,8 +860,8 @@ export default function Workspace() {
                 <div className="theme-grid">{visibleScenes.map((scene) => { const index = scenes.indexOf(scene); return <button key={scene.name} className={`theme-tile ${activeScene === index && !customBackground ? "theme-tile-active" : ""}`} onClick={() => selectScene(index)}><span className="theme-tile-image" style={{ backgroundImage: cssBackground(sceneUrl(scene.image)) || "linear-gradient(145deg,#181818,#050505)" }} />{activeScene === index && !customBackground && <Check size={14} />}<strong>{scene.name}</strong></button>; })}</div>
               </div>
             </div>}
-            {settingSection === "Timer" && <div className="settings-form"><label>Focus duration <span><input type="number" min="1" max="180" value={focusMinutes} onChange={(event) => { const value = Math.max(1, Number(event.target.value) || 1); setFocusMinutes(value); if (!timerRunning && timerMode === "focus") setSecondsLeft(value * 60); }} /> MIN</span></label><label>Break duration <span><input type="number" min="1" max="60" value={breakMinutes} onChange={(event) => { const value = Math.max(1, Number(event.target.value) || 1); setBreakMinutes(value); if (!timerRunning && timerMode === "break") setSecondsLeft(value * 60); }} /> MIN</span></label><div className="settings-divider" /><p>Completed focus sessions are counted automatically.</p><button className="plain-setting" onClick={resetFocus}><RotateCcw size={15} /> RESET CURRENT TIMER</button></div>}
-            {settingSection === "Clock" && <div className="settings-form"><label>Greeting name <input className="text-setting" value={greetingName} onChange={(event) => updateGreeting(event.target.value)} /></label><button className="setting-toggle" onClick={() => updateClockPreference(!use24Hour)}><span>24-hour clock</span><i className={use24Hour ? "toggle-on" : ""} /></button><button className="setting-toggle" onClick={() => setShowGreeting(!showGreeting)}><span>Show greeting</span><i className={showGreeting ? "toggle-on" : ""} /></button></div>}
+            {settingSection === "Timer" && <div className="settings-form"><label>Focus duration <span><input type="number" min="1" max="180" value={focusMinutes} onChange={(event) => { const value = Math.min(180, Math.max(1, Number(event.target.value) || 1)); updatePreferences({ focusMinutes: value }); if (!timerRunning && timerMode === "focus") setSecondsLeft(value * 60); }} /> MIN</span></label><label>Break duration <span><input type="number" min="1" max="60" value={breakMinutes} onChange={(event) => { const value = Math.min(60, Math.max(1, Number(event.target.value) || 1)); updatePreferences({ breakMinutes: value }); if (!timerRunning && timerMode === "break") setSecondsLeft(value * 60); }} /> MIN</span></label><div className="settings-divider" /><p>Completed focus sessions are counted automatically.</p><button className="plain-setting" onClick={resetFocus}><RotateCcw size={15} /> RESET CURRENT TIMER</button></div>}
+            {settingSection === "Clock" && <div className="settings-form"><label>Greeting name <input className="text-setting" value={greetingName} onChange={(event) => updateGreeting(event.target.value)} /></label><button className="setting-toggle" onClick={() => updateClockPreference(!use24Hour)}><span>24-hour clock</span><i className={use24Hour ? "toggle-on" : ""} /></button><button className="setting-toggle" onClick={() => updatePreferences({ showGreeting: !showGreeting })}><span>Show greeting</span><i className={showGreeting ? "toggle-on" : ""} /></button></div>}
             {settingSection === "Tasks" && <div className="settings-form"><div className="setting-summary"><strong>{tasks.length}</strong><span>TOTAL TASKS</span></div><div className="setting-summary"><strong>{doneTasks}</strong><span>COMPLETED</span></div><button className="plain-setting" onClick={() => setPanel("tasks")}><List size={15} /> OPEN TASKS</button><button className="plain-setting" onClick={() => tasks.filter((task) => task.done).forEach((task) => removeTask(task.id))}><Trash2 size={15} /> CLEAR COMPLETED</button></div>}
             {settingSection === "Stats" && <div className="stats-overview"><div className="stat-large"><strong>{completedSessions}</strong><span>FOCUS SESSIONS</span></div><div className="stat-large"><strong>{completedSessions * focusMinutes}</strong><span>MINUTES FOCUSED</span></div><div className="stats-bars">{["M", "T", "W", "T", "F", "S", "S"].map((day, index) => <div key={`${day}-${index}`}><span style={{ height: `${Math.max(6, ((completedSessions + index * 2) % 7) * 13)}%` }} /><small>{day}</small></div>)}</div></div>}
             {settingSection === "Quotes" && <div className="quote-settings"><Quote size={28} /><blockquote>“{quotes[quoteIndex]}”</blockquote><button className="plain-setting" onClick={() => setQuoteIndex((index) => (index + 1) % quotes.length)}>SHOW ANOTHER <ChevronRight size={14} /></button></div>}
@@ -882,6 +897,7 @@ export default function Workspace() {
                   <button className="plain-setting" onClick={() => void signOut()}><LogOut size={14} /> SIGN OUT</button>
                   <button className="account-delete" disabled={accountBusy} onClick={() => void deleteAccount()}><Trash2 size={14} /> DELETE ACCOUNT</button>
                 </div>
+                {recoveryAction}
                 <p className="account-sync-note">Your tasks, notes, and workspace preferences sync to this account.</p>
               </div>;
             })() : <div className="account-content account-guest">
@@ -892,6 +908,7 @@ export default function Workspace() {
                 <button className="plain-setting" onClick={() => { setAuthDialogMode("login"); setAuthDialogOpen(true); }}><LogOut size={14} /> SIGN IN</button>
                 <button className="plain-setting" onClick={() => { setAuthDialogMode("signup"); setAuthDialogOpen(true); }}><UserCircle size={14} /> CREATE ACCOUNT</button>
               </div>
+              {recoveryAction}
               <p className="account-sync-note">Your local workspace will be copied to your account when you create one.</p>
             </div>)}
             {settingSection === "Support" && <div className="empty-setting"><HelpCircle size={28} /><h2>Need a hand?</h2><p>Use the clock to start a focus session. Your tasks and notes are available from the lower-left dock.</p><button onClick={() => setPanel(null)}>BACK TO WORKSPACE</button></div>}
@@ -911,7 +928,7 @@ export default function Workspace() {
           <button className="account-migration-secondary" disabled={migrationBusy} onClick={() => void chooseWorkspaceMigration(false)}>USE ACCOUNT DATA</button>
         </section>
       </div>}
-      {authDialogOpen && <AuthPanel supabase={supabase} variant="dialog" initialMode={authDialogMode} onClose={() => setAuthDialogOpen(false)} />}
+      {authDialogOpen && !user && <AuthPanel variant="dialog" initialMode={authDialogMode} onClose={() => setAuthDialogOpen(false)} />}
     </main>
     </MotionConfig>
   );

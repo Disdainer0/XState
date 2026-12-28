@@ -1,27 +1,23 @@
 "use client";
 
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import Link from "next/link";
-import { createClient } from "@/utils/supabase/client";
-import { sendSessionToOpener } from "@/utils/auth-handoff";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/app/AuthProvider";
 
 export default function ResetPasswordPage() {
+  const { supabase, session, loading } = useAuth();
+  const router = useRouter();
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [complete, setComplete] = useState(false);
-  const supabase = useMemo(() => createClient(), []);
 
   useEffect(() => {
-    void supabase.auth.getSession().then(({ data, error: sessionError }) => {
-      if (sessionError) setError(sessionError.message);
-      else if (!data.session) setError("This password reset link is invalid or has expired.");
-      setReady(true);
-    });
-  }, [supabase]);
+    if (!loading && !session) setError("This password reset link is invalid or has expired.");
+  }, [loading, session]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -38,10 +34,10 @@ export default function ResetPasswordPage() {
       setComplete(true);
       const handoffNonce = new URLSearchParams(window.location.search).get("handoffNonce");
       if (handoffNonce && /^[\da-f-]{36}$/i.test(handoffNonce) && window.opener) {
-        const { data } = await supabase.auth.getSession();
-        if (data.session) {
-          sendSessionToOpener(window.opener, handoffNonce, data.session);
-        }
+        const handoff = new URL("/auth/handoff", window.location.origin);
+        handoff.searchParams.set("nonce", handoffNonce);
+        handoff.searchParams.set("returnTo", "/");
+        router.replace(handoff.toString());
       }
     }
   }
@@ -51,7 +47,7 @@ export default function ResetPasswordPage() {
       <section className="auth-card auth-result">
         <Link className="auth-brand" href="/">XSTATE</Link>
         <h1>Choose a new password</h1>
-        {!ready ? <p className="auth-intro">Checking your reset link…</p> : complete ? (
+        {loading ? <p className="auth-intro">Checking your reset link…</p> : complete ? (
           <>
             <p className="auth-message"><Check size={14} />Your password has been updated.</p>
             <Link className="auth-submit auth-result-link" href="/">CONTINUE TO XSTATE</Link>
@@ -61,7 +57,7 @@ export default function ResetPasswordPage() {
             <label>New password<input type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={6} required /></label>
             <label>Confirm password<input type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={6} required /></label>
             {error && <p className="auth-error" role="alert">{error}</p>}
-            <button className="auth-submit" type="submit" disabled={busy || !ready}>{busy ? "PLEASE WAIT…" : "UPDATE PASSWORD"}</button>
+            <button className="auth-submit" type="submit" disabled={busy || loading || !session}>{busy ? "PLEASE WAIT…" : "UPDATE PASSWORD"}</button>
           </form>
         )}
       </section>

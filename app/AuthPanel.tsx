@@ -3,19 +3,20 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
 import Link from "next/link";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { useAuth } from "./AuthProvider";
 
 type AuthMode = "signup" | "login" | "forgot";
 
 type AuthPanelProps = {
-  supabase: SupabaseClient;
   variant: "welcome" | "dialog";
   initialMode?: "signup" | "login";
+  allowGuest?: boolean;
   onGuest?: () => void;
   onClose?: () => void;
 };
 
-export default function AuthPanel({ supabase, variant, initialMode = "signup", onGuest, onClose }: AuthPanelProps) {
+export default function AuthPanel({ variant, initialMode = "signup", allowGuest = true, onGuest, onClose }: AuthPanelProps) {
+  const { supabase, createHandoffUrl, handoffPending, handoffError } = useAuth();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -27,61 +28,15 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
   const [isEmbedded, setIsEmbedded] = useState(false);
   const [isHandoffTab, setIsHandoffTab] = useState(false);
   const [standaloneUrl, setStandaloneUrl] = useState("");
-  const handoffNonce = useRef<string | null>(null);
-  const completedHandoffNonce = useRef<string | null>(null);
-  const handoffInProgress = useRef(false);
   const oauthStarted = useRef(false);
 
-  useEffect(() => {
-    function receiveAuthSession(event: MessageEvent<unknown>) {
-      if (event.origin !== window.location.origin || !event.data || typeof event.data !== "object" || !("type" in event.data)) return;
-      if (
-        event.data.type !== "xstate-auth-session" ||
-        !("nonce" in event.data) ||
-        typeof event.data.nonce !== "string" ||
-        !("accessToken" in event.data) ||
-        typeof event.data.accessToken !== "string" ||
-        !("refreshToken" in event.data) ||
-        typeof event.data.refreshToken !== "string"
-      ) return;
-
-      const nonce = event.data.nonce;
-      const accessToken = event.data.accessToken;
-      const refreshToken = event.data.refreshToken;
-      if (nonce === completedHandoffNonce.current) {
-        acknowledgeHandoff(event, nonce);
-        return;
-      }
-      if (nonce !== handoffNonce.current || handoffInProgress.current) return;
-
-      handoffInProgress.current = true;
-      setError("");
-      setBusy(true);
-      void (async () => {
-        try {
-          const { error: authError } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          });
-          if (authError) throw authError;
-
-          const { data, error: sessionError } = await supabase.auth.getSession();
-          if (sessionError) throw sessionError;
-          if (!data.session) throw new Error("The signed-in session could not be restored in this embed.");
-
-          completedHandoffNonce.current = nonce;
-          handoffNonce.current = null;
-          acknowledgeHandoff(event, nonce);
-        } catch (authError) {
-          setError(authError instanceof Error ? authError.message : "Could not return the signed-in session to Notion.");
-        } finally {
-          handoffInProgress.current = false;
-          setBusy(false);
-        }
-      })();
+  const prepareStandaloneLink = useCallback(() => {
+    if (!standaloneUrl) {
+      setStandaloneUrl(createHandoffUrl(`${window.location.pathname}${window.location.search}${window.location.hash}`));
     }
+  }, [createHandoffUrl, standaloneUrl]);
 
-    window.addEventListener("message", receiveAuthSession);
+  useEffect(() => {
     function resetOAuthAttempt() {
       oauthStarted.current = false;
       setBusy(false);
@@ -90,30 +45,12 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
     const embedded = window.self !== window.top;
     setIsEmbedded(embedded);
     const search = new URLSearchParams(window.location.search);
-    setIsHandoffTab(search.get("notionAuth") === "1");
+    setIsHandoffTab(window.location.pathname === "/auth/handoff" || search.get("notionAuth") === "1");
     if (embedded) prepareStandaloneLink();
     return () => {
-      window.removeEventListener("message", receiveAuthSession);
       window.removeEventListener("pageshow", resetOAuthAttempt);
     };
-  }, [supabase]);
-
-  function acknowledgeHandoff(event: MessageEvent<unknown>, nonce: string) {
-    if (!(event.source instanceof Window)) return;
-    event.source.postMessage({ type: "xstate-auth-session-ack", nonce }, event.origin);
-  }
-
-  function prepareStandaloneLink() {
-    if (handoffNonce.current) return;
-    const nonce = crypto.randomUUID();
-    handoffNonce.current = nonce;
-    const standalone = new URL(`${window.location.pathname}${window.location.search}`, window.location.origin);
-    standalone.hash = window.location.hash;
-    standalone.searchParams.set("notionAuth", "1");
-    standalone.searchParams.set("handoffNonce", nonce);
-    standalone.searchParams.set("returnTo", `${window.location.pathname}${window.location.search}${window.location.hash}`);
-    setStandaloneUrl(standalone.toString());
-  }
+  }, [prepareStandaloneLink]);
 
   function authCallbackUrl(nextPath: string) {
     const callback = new URL("/auth/callback", window.location.origin);
@@ -121,10 +58,27 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
     return callback.toString();
   }
 
-  function getHandoffNonce() {
+  const getHandoffNonce = useCallback(() => {
     const search = new URLSearchParams(window.location.search);
+    if (window.location.pathname === "/auth/handoff") return search.get("nonce");
     return search.get("notionAuth") === "1" ? search.get("handoffNonce") : null;
-  }
+  }, []);
+
+  const getHandoffNextPath = useCallback(() => {
+    const nonce = getHandoffNonce();
+    if (!nonce) return null;
+    const search = new URLSearchParams(window.location.search);
+    const handoff = new URL("/auth/handoff", window.location.origin);
+    handoff.searchParams.set("nonce", nonce);
+    const returnTo = search.get("returnTo");
+    if (returnTo?.startsWith("/")) {
+      const returnUrl = new URL(returnTo, window.location.origin);
+      if (returnUrl.origin === window.location.origin) {
+        handoff.searchParams.set("returnTo", `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`);
+      }
+    }
+    return `${handoff.pathname}${handoff.search}`;
+  }, [getHandoffNonce]);
 
   function switchMode(nextMode: AuthMode) {
     setMode(nextMode);
@@ -147,7 +101,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
         const { data, error: authError } = await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: authCallbackUrl(getHandoffNonce() ? `/auth/handoff?nonce=${getHandoffNonce()}` : "/") },
+          options: { emailRedirectTo: authCallbackUrl(getHandoffNextPath() ?? "/") },
         });
         if (authError) throw authError;
         if (!data.session) setMessage("Check your email to confirm your account.");
@@ -155,8 +109,9 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
         const { error: authError } = await supabase.auth.signInWithPassword({ email, password });
         if (authError) throw authError;
       } else {
+        const handoffNonce = getHandoffNonce();
         const { error: authError } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: authCallbackUrl(getHandoffNonce() ? `/reset-password?handoffNonce=${getHandoffNonce()}` : "/reset-password"),
+          redirectTo: authCallbackUrl(handoffNonce ? `/reset-password?handoffNonce=${handoffNonce}` : "/reset-password"),
         });
         if (authError) throw authError;
         setMessage("If an account exists for this email, a password reset link is on its way.");
@@ -180,21 +135,12 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
     oauthStarted.current = true;
     setBusy(true);
     try {
-      const search = new URLSearchParams(window.location.search);
       const externalHandoffNonce = getHandoffNonce();
-      const returnTo = search.get("returnTo");
-      const handoff = new URL("/auth/handoff", window.location.origin);
-      if (externalHandoffNonce) handoff.searchParams.set("nonce", externalHandoffNonce);
-      if (returnTo?.startsWith("/")) {
-        const returnUrl = new URL(returnTo, window.location.origin);
-        if (returnUrl.origin === window.location.origin) {
-          handoff.searchParams.set("returnTo", `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`);
-        }
-      }
+      const handoffNextPath = getHandoffNextPath();
       const { error: authError } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: authCallbackUrl(externalHandoffNonce ? `${handoff.pathname}${handoff.search}` : "/"),
+          redirectTo: authCallbackUrl(externalHandoffNonce ? handoffNextPath ?? "/" : "/"),
           queryParams: { prompt: "select_account" },
         },
       });
@@ -204,7 +150,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
       setError(authError instanceof Error ? authError.message : "Google sign in failed. Please try again.");
       setBusy(false);
     }
-  }, [supabase]);
+  }, [supabase, getHandoffNextPath, getHandoffNonce, prepareStandaloneLink]);
 
   return (
     <div className={`auth-screen ${variant === "dialog" ? "auth-screen-dialog" : ""}`} role={variant === "welcome" ? "main" : undefined}>
@@ -250,7 +196,8 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
           )}
           {mode === "signup" && <label>Confirm password<input type={showPassword ? "text" : "password"} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={6} required /></label>}
           {mode === "login" && <button className="auth-text-link auth-forgot" type="button" onClick={() => switchMode("forgot")}>Forgot password?</button>}
-          {error && <p className="auth-error" role="alert">{error}</p>}
+          {(error || handoffError) && <p className="auth-error" role="alert">{error || handoffError}</p>}
+          {handoffPending && <p className="auth-message" role="status">Connecting your signed-in session…</p>}
           {message && <p className="auth-message" role="status"><Check size={14} />{message}</p>}
           <button className="auth-submit" type="submit" disabled={busy}>{busy ? "PLEASE WAIT…" : mode === "signup" ? "SIGN UP" : mode === "login" ? "LOG IN" : "SEND RESET LINK"}</button>
         </form>
@@ -261,7 +208,7 @@ export default function AuthPanel({ supabase, variant, initialMode = "signup", o
             <button className="auth-text-link" onClick={() => switchMode(mode === "signup" ? "login" : "signup")}>{mode === "signup" ? "Log in" : "Create account"}</button>
           </p>
         )}
-        {variant === "welcome" && <button className="auth-guest" onClick={onGuest}>Stay logged out <span aria-hidden="true">→</span></button>}
+        {variant === "welcome" && allowGuest && <button className="auth-guest" onClick={onGuest}>Stay logged out <span aria-hidden="true">→</span></button>}
         <nav className="auth-policy-links" aria-label="Legal">
           <Link href="/privacy">Privacy Policy</Link>
           <Link href="/terms">Terms of Service</Link>

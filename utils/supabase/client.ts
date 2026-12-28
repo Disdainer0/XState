@@ -1,5 +1,7 @@
 import { createBrowserClient } from "@supabase/ssr";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js";
+
+let embeddedClient: SupabaseClient | undefined;
 
 export function createClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -10,7 +12,8 @@ export function createClient() {
   }
 
   if (typeof window !== "undefined" && window.self !== window.top) {
-    return createSupabaseClient(supabaseUrl, supabaseKey, {
+    if (embeddedClient) return embeddedClient;
+    embeddedClient = createSupabaseClient(supabaseUrl, supabaseKey, {
       auth: {
         storage: window.localStorage,
         persistSession: true,
@@ -19,6 +22,7 @@ export function createClient() {
         flowType: "pkce",
       },
     });
+    return embeddedClient;
   }
 
   return createBrowserClient(supabaseUrl, supabaseKey);

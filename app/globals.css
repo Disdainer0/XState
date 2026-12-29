@@ -237,7 +237,7 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .clock-center { position: absolute; top: 50%; left: 50%; display: flex; width: min(720px, 90vw); flex-direction: column; align-items: center; transform: translate(-50%,-50%); text-align: center; }
 .clock-content { display: flex; width: 100%; flex-direction: column; align-items: center; }
 .clock-greeting { margin: 0 0 0; color: rgba(255,255,255,.92); font-family: var(--ui); font-size: clamp(13px, 1.5vw, 19px); line-height: 1.8; }
-.clock-readout { position: relative; padding: 0; border: 0; background: transparent; color: #fff; cursor: pointer; font-family: var(--ui); font-size: clamp(70px, 9.2vw, 124px); font-weight: 700; letter-spacing: 0; line-height: 1.05; font-variant-numeric: tabular-nums; text-shadow: 0 8px 40px rgba(0,0,0,.2); }
+.clock-readout { position: relative; padding: 0; border: 0; background: transparent; color: #fff; cursor: default; font-family: var(--ui); font-size: clamp(70px, 9.2vw, 124px); font-weight: 700; letter-spacing: 0; line-height: 1.05; font-variant-numeric: tabular-nums; text-shadow: 0 8px 40px rgba(0,0,0,.2); }
 .clock-readout span { display: inline-block; }
 .clock-readout:hover { color: rgba(255,255,255,.92); }
 .clock-static { cursor: default; }
@@ -250,6 +250,14 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .clock-control, .clock-control-main { display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; border: 1px solid rgba(255,255,255,.23); border-radius: 4px; background: rgba(0,0,0,.34); color: rgba(255,255,255,.86); cursor: pointer; font-size: 8px; letter-spacing: .4px; }
 .clock-control { width: 34px; padding: 0; }
 .clock-control-main:hover, .clock-control:hover { background: rgba(255,255,255,.13); }
+.timer-reset-overlay { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(0,0,0,.58); backdrop-filter: blur(8px); }
+.timer-reset-dialog { width: min(100%, 390px); padding: 27px; border: 1px solid rgba(255,255,255,.17); background: rgba(10,11,11,.96); box-shadow: 0 24px 80px rgba(0,0,0,.5); }
+.timer-reset-kicker { color: rgba(255,255,255,.48); font-size: 8px; letter-spacing: 1.3px; }
+.timer-reset-dialog h2 { margin: 13px 0 8px; color: #f5f5f5; font-size: 18px; font-weight: 500; }
+.timer-reset-dialog p { margin: 0; color: rgba(255,255,255,.62); font-size: 10px; line-height: 1.8; }
+.timer-reset-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 23px; }
+.timer-reset-actions button { min-height: 35px; padding: 0 12px; border: 1px solid rgba(255,255,255,.25); background: transparent; color: rgba(255,255,255,.78); cursor: pointer; font-size: 8px; letter-spacing: .5px; }
+.timer-reset-actions .timer-reset-confirm { border-color: #f4f4f1; background: #f4f4f1; color: #101010; }
 .floating-dock { position: fixed; z-index: 8; bottom: 32px; display: flex; align-items: center; gap: 6px; }
 .dock-left { left: 2.5vw; animation: workspace-enter .48s cubic-bezier(.22,1,.36,1) .12s both; }
 .dock-right { right: 2.5vw; animation: workspace-enter .48s cubic-bezier(.22,1,.36,1) .18s both; }

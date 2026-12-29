@@ -163,6 +163,7 @@ export default function Workspace() {
   const [selectedMusic, setSelectedMusic] = useState("");
   const [focusView, setFocusView] = useState(false);
   const [focusSelectionView, setFocusSelectionView] = useState(false);
+  const [resetConfirmationOpen, setResetConfirmationOpen] = useState(false);
   const [ambientView, setAmbientView] = useState(false);
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerMode, setTimerMode] = useState<"focus" | "break">("focus");
@@ -731,6 +732,15 @@ export default function Workspace() {
   }, [timerRunning]);
 
   useEffect(() => {
+    if (!resetConfirmationOpen) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setResetConfirmationOpen(false);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [resetConfirmationOpen]);
+
+  useEffect(() => {
     if (!ambientView || !ambientTimerRunning) return;
     const id = window.setInterval(() => setAmbientSecondsLeft((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearInterval(id);
@@ -845,9 +855,14 @@ export default function Workspace() {
     setTimerRunning(true);
   }
 
-  function resetFocus() {
+  function confirmResetFocus() {
     setTimerRunning(false);
     setSecondsLeft((timerMode === "focus" ? focusMinutes : breakMinutes) * 60);
+    setResetConfirmationOpen(false);
+  }
+
+  function requestFocusReset() {
+    setResetConfirmationOpen(true);
   }
 
   function skipFocus() {
@@ -1046,16 +1061,16 @@ export default function Workspace() {
                 </AnimatePresence>
               </div>
             ) : (
-              <button className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} onClick={focusView ? startTimerMode : startFocus} aria-label={focusView ? "Pause or resume focus timer" : "Start focus session"}>
+              <div className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} role="timer" aria-label={`Focus timer: ${formatTimer(secondsLeft)}`}>
                 <AnimatePresence mode="popLayout" initial={false}>
-                  <motion.span key={formatTimer(secondsLeft)} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -5 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}>
+                  <motion.span key={formatTimer(secondsLeft)} initial={{ opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -2 }} transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}>
                     {formatTimer(secondsLeft)}
                   </motion.span>
                 </AnimatePresence>
-              </button>
+              </div>
             )}
             {focusView && <div className="focus-clock-controls">
-              <button className="clock-control" onClick={resetFocus} aria-label="Reset focus timer"><RotateCcw size={15} /></button>
+              <button className="clock-control" onClick={requestFocusReset} aria-label="Reset focus timer"><RotateCcw size={15} /></button>
               <button className="clock-control-main" onClick={startTimerMode}>{timerRunning ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}{timerRunning ? `PAUSE ${timerMode.toUpperCase()}` : `START ${timerMode.toUpperCase()}`}</button>
               <button className="clock-control" onClick={skipFocus} aria-label="End focus timer"><SkipForward size={15} /></button>
             </div>}
@@ -1089,7 +1104,7 @@ export default function Workspace() {
               </div>)}
               {tasks.length < 3 && Array.from({ length: Math.min(3 - tasks.length, 3) }, (_, index) => <div className="task-card-placeholder" key={`placeholder-${index}`}><span className="square-check" /><span>Add a task</span></div>)}
             </div>
-            <form className="task-card-add" onSubmit={submitTask}><input value={taskDraft} onChange={(event) => setTaskDraft(event.target.value)} placeholder="+ Add a task" aria-label="New task" maxLength={100} /><button type="submit" aria-label="Add task"><Plus size={16} /></button></form>
+            <form className="task-card-add" onSubmit={submitTask}><input value={taskDraft} onChange={(event) => setTaskDraft(event.target.value)} placeholder="Add a task..." aria-label="New task" maxLength={100} /><button type="submit" aria-label="Add task"><Plus size={16} /></button></form>
             <div className="task-card-footer"><span>{doneTasks} of {tasks.length} complete</span><button onClick={() => { setSettingSection("Tasks"); setPanel("settings"); }}>TASK OPTIONS <ChevronRight size={13} /></button></div>
           </div>
         </motion.section>}
@@ -1125,7 +1140,7 @@ export default function Workspace() {
                 <div className="theme-grid">{visibleScenes.map((scene) => { const index = scenes.indexOf(scene); return <button key={scene.name} className={`theme-tile ${activeScene === index && !customBackground ? "theme-tile-active" : ""}`} onClick={() => selectScene(index)}><span className="theme-tile-image" style={{ backgroundImage: cssBackground(sceneUrl(scene.image)) || "linear-gradient(145deg,#181818,#050505)" }} />{activeScene === index && !customBackground && <Check size={14} />}<strong>{scene.name}</strong></button>; })}</div>
               </div>
             </div>}
-            {settingSection === "Timer" && <div className="settings-form"><label>Focus duration <span><input type="number" min="1" max="180" value={focusMinutes} onChange={(event) => { const value = Math.min(180, Math.max(1, Number(event.target.value) || 1)); updatePreferences({ focusMinutes: value }); if (!timerRunning && timerMode === "focus") setSecondsLeft(value * 60); }} /> MIN</span></label><label>Break duration <span><input type="number" min="1" max="60" value={breakMinutes} onChange={(event) => { const value = Math.min(60, Math.max(1, Number(event.target.value) || 1)); updatePreferences({ breakMinutes: value }); if (!timerRunning && timerMode === "break") setSecondsLeft(value * 60); }} /> MIN</span></label><div className="settings-divider" /><p>Completed focus sessions are counted automatically.</p><button className="plain-setting" onClick={resetFocus}><RotateCcw size={15} /> RESET CURRENT TIMER</button></div>}
+            {settingSection === "Timer" && <div className="settings-form"><label>Focus duration <span><input type="number" min="1" max="180" value={focusMinutes} onChange={(event) => { const value = Math.min(180, Math.max(1, Number(event.target.value) || 1)); updatePreferences({ focusMinutes: value }); if (!timerRunning && timerMode === "focus") setSecondsLeft(value * 60); }} /> MIN</span></label><label>Break duration <span><input type="number" min="1" max="60" value={breakMinutes} onChange={(event) => { const value = Math.min(60, Math.max(1, Number(event.target.value) || 1)); updatePreferences({ breakMinutes: value }); if (!timerRunning && timerMode === "break") setSecondsLeft(value * 60); }} /> MIN</span></label><div className="settings-divider" /><p>Completed focus sessions are counted automatically.</p><button className="plain-setting" onClick={requestFocusReset}><RotateCcw size={15} /> RESET CURRENT TIMER</button></div>}
             {settingSection === "Clock" && <div className="settings-form"><label>Greeting name <input className="text-setting" value={greetingName} onChange={(event) => updateGreeting(event.target.value)} /></label><button className="setting-toggle" onClick={() => updateClockPreference(!use24Hour)}><span>24-hour clock</span><i className={use24Hour ? "toggle-on" : ""} /></button><button className="setting-toggle" onClick={() => updatePreferences({ showGreeting: !showGreeting })}><span>Show greeting</span><i className={showGreeting ? "toggle-on" : ""} /></button></div>}
             {settingSection === "Tasks" && <div className="settings-form"><div className="setting-summary"><strong>{tasks.length}</strong><span>TOTAL TASKS</span></div><div className="setting-summary"><strong>{doneTasks}</strong><span>COMPLETED</span></div><button className="plain-setting" onClick={() => setPanel("tasks")}><List size={15} /> OPEN TASKS</button><button className="plain-setting" onClick={() => tasks.filter((task) => task.done).forEach((task) => removeTask(task.id))}><Trash2 size={15} /> CLEAR COMPLETED</button></div>}
             {settingSection === "Stats" && <div className="stats-overview"><div className="stat-large"><strong>{completedSessions}</strong><span>FOCUS SESSIONS</span></div><div className="stat-large"><strong>{completedSessions * focusMinutes}</strong><span>MINUTES FOCUSED</span></div><div className="stats-bars">{["M", "T", "W", "T", "F", "S", "S"].map((day, index) => <div key={`${day}-${index}`}><span style={{ height: `${Math.max(6, ((completedSessions + index * 2) % 7) * 13)}%` }} /><small>{day}</small></div>)}</div></div>}
@@ -1193,6 +1208,36 @@ export default function Workspace() {
           exit={{ opacity: 0 }}
           transition={{ duration: 0.24, ease: "easeOut" }}
         />}
+      </AnimatePresence>
+      <AnimatePresence>
+        {resetConfirmationOpen && <motion.div
+          className="timer-reset-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2 }}
+          onClick={() => setResetConfirmationOpen(false)}
+        >
+          <motion.section
+            className="timer-reset-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="timer-reset-title"
+            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 5, scale: 0.99 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className="timer-reset-kicker">FOCUS SESSION</span>
+            <h2 id="timer-reset-title">Reset the timer?</h2>
+            <p>Your current session will stop and the timer will return to its starting time.</p>
+            <div className="timer-reset-actions">
+              <button className="timer-reset-cancel" autoFocus onClick={() => setResetConfirmationOpen(false)}>KEEP TIMER</button>
+              <button className="timer-reset-confirm" onClick={confirmResetFocus}>RESET TIMER</button>
+            </div>
+          </motion.section>
+        </motion.div>}
       </AnimatePresence>
       {authDialogOpen && !user && <AuthPanel variant="dialog" initialMode={authDialogMode} onClose={() => setAuthDialogOpen(false)} />}
     </main>

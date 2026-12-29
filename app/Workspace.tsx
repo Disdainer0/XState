@@ -152,6 +152,7 @@ export default function Workspace() {
   const [authDialogMode, setAuthDialogMode] = useState<"signup" | "login">("signup");
   const [workspaceReadyFor, setWorkspaceReadyFor] = useState<string | null>(null);
   const [workspaceSyncStatus, setWorkspaceSyncStatus] = useState<"connecting" | "connected" | "offline" | "error">("offline");
+  const [workspaceRealtimeConnected, setWorkspaceRealtimeConnected] = useState(false);
   const [workspaceLoadRetry, setWorkspaceLoadRetry] = useState(0);
   const [accountError, setAccountError] = useState("");
   const [displayNameDraft, setDisplayNameDraft] = useState("");
@@ -478,6 +479,7 @@ export default function Workspace() {
       setWorkspaceReadyFor(null);
       workspaceReadyUserIdRef.current = null;
       setWorkspaceSyncStatus("offline");
+      setWorkspaceRealtimeConnected(false);
       workspaceQueueUserIdRef.current = undefined;
       workspaceSaveQueueRef.current = [];
       lastSyncedWorkspaceRef.current = null;
@@ -506,6 +508,7 @@ export default function Workspace() {
     let cancelled = false;
     setWorkspaceReadyFor(null);
     workspaceReadyUserIdRef.current = null;
+    setWorkspaceRealtimeConnected(false);
     setWorkspaceSyncStatus(navigator.onLine ? "connecting" : "offline");
     lastSyncedWorkspaceRef.current = null;
     cloudWorkspaceRevisionRef.current = null;
@@ -651,6 +654,7 @@ export default function Workspace() {
       })
       .subscribe((status) => {
         if (activeUserIdRef.current !== accountUserId) return;
+        setWorkspaceRealtimeConnected(status === "SUBSCRIBED");
         if (status === "SUBSCRIBED") {
           setWorkspaceSyncStatus("connected");
           workspaceRetryAttemptRef.current = 0;
@@ -686,6 +690,7 @@ export default function Workspace() {
 
     return () => {
       setWorkspaceSyncStatus("offline");
+      setWorkspaceRealtimeConnected(false);
       void supabase.removeChannel(channel);
     };
   }, [supabase, userId, workspaceReadyFor, workspaceLoadRetry, receiveWorkspaceUpdate, scheduleWorkspaceLoadRetry]);
@@ -705,7 +710,10 @@ export default function Workspace() {
         setWorkspaceLoadRetry((retry) => retry + 1);
       }
     };
-    const onOffline = () => setWorkspaceSyncStatus("offline");
+    const onOffline = () => {
+      setWorkspaceSyncStatus("offline");
+      setWorkspaceRealtimeConnected(false);
+    };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     return () => {
@@ -857,7 +865,10 @@ export default function Workspace() {
 
   function confirmResetFocus() {
     setTimerRunning(false);
-    setSecondsLeft((timerMode === "focus" ? focusMinutes : breakMinutes) * 60);
+    setTimerMode("focus");
+    setSecondsLeft(focusMinutes * 60);
+    setFocusView(false);
+    setFocusSelectionView(true);
     setResetConfirmationOpen(false);
   }
 
@@ -936,11 +947,10 @@ export default function Workspace() {
   function enterFocusSelection() {
     setAmbientView(false);
     setAmbientTimerRunning(false);
+    setTimerRunning(false);
     setFocusView(false);
     setFocusSelectionView(true);
     setThemeMode("Focus");
-    setTimerMode("focus");
-    setSecondsLeft(focusMinutes * 60);
   }
 
   function goHome() {
@@ -950,8 +960,6 @@ export default function Workspace() {
     setAmbientTimerRunning(false);
     setThemeMode("Home");
     setTimerRunning(false);
-    setTimerMode("focus");
-    setSecondsLeft(focusMinutes * 60);
   }
 
   function enterAmbientMode() {
@@ -1062,11 +1070,23 @@ export default function Workspace() {
               </div>
             ) : (
               <div className={`clock-readout ${focusView ? "clock-is-focus" : ""}`} role="timer" aria-label={`Focus timer: ${formatTimer(secondsLeft)}`}>
-                <AnimatePresence mode="popLayout" initial={false}>
-                  <motion.span key={formatTimer(secondsLeft)} initial={{ opacity: 0, y: 2 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -2 }} transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}>
-                    {formatTimer(secondsLeft)}
-                  </motion.span>
-                </AnimatePresence>
+                <span className="timer-digits" aria-hidden="true">
+                  {formatTimer(secondsLeft).split("").map((digit, index) => digit === ":"
+                    ? <span key={`separator-${index}`}>{digit}</span>
+                    : <span className="timer-digit-slot" key={`digit-${index}`}>
+                      <AnimatePresence initial={false} mode="popLayout">
+                        <motion.span
+                          key={digit}
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={{ duration: 0.2, ease: "easeOut" }}
+                        >
+                          {digit}
+                        </motion.span>
+                      </AnimatePresence>
+                    </span>)}
+                </span>
               </div>
             )}
             {focusView && <div className="focus-clock-controls">
@@ -1074,6 +1094,11 @@ export default function Workspace() {
               <button className="clock-control-main" onClick={startTimerMode}>{timerRunning ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}{timerRunning ? `PAUSE ${timerMode.toUpperCase()}` : `START ${timerMode.toUpperCase()}`}</button>
               <button className="clock-control" onClick={skipFocus} aria-label="End focus timer"><SkipForward size={15} /></button>
             </div>}
+            {focusView && !timerRunning && <p className="focus-pause-message">
+              {timerMode === "focus"
+                ? "Pause is part of the process. Take a breath, then keep going."
+                : "Enjoy this moment to recharge. You’re making progress."}
+            </p>}
             {focusSelectionView && !focusView && <button className="begin-focus" onClick={startFocus}><Play size={12} fill="currentColor" /> START {timerMode.toUpperCase()} <span>{timerMode === "focus" ? focusMinutes : breakMinutes} MIN</span></button>}
           </motion.div>}
         </AnimatePresence>
@@ -1160,7 +1185,7 @@ export default function Workspace() {
                 <div className="account-details">
                   <div><span>Sign-in method</span><strong><ShieldCheck size={14} />{provider === "google" ? "Google" : "Email"}</strong></div>
                   <div><span>Account status</span><strong><i className="account-status-dot" />Active</strong></div>
-                  <div><span>Workspace sync</span><strong><Cloud size={14} />{workspaceSyncStatus === "connected" ? "Live" : workspaceSyncStatus === "connecting" ? "Connecting…" : workspaceSyncStatus === "error" ? "Unavailable" : "Offline"}</strong></div>
+                  <div><span>Workspace sync</span><strong><Cloud size={14} />{workspaceRealtimeConnected ? "Realtime" : workspaceSyncStatus === "connecting" ? "Connecting…" : workspaceSyncStatus === "error" ? "Unavailable" : "Offline"}</strong></div>
                 </div>
                 <div className="account-name-edit">
                   {nameEditing ? <>

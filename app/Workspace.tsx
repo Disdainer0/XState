@@ -1058,7 +1058,23 @@ export default function Workspace() {
             exit={{ opacity: 0, y: -12 }}
             transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
           >
-            {focusSelectionView && <div className="focus-prompt"><h1>{focusView ? "Session progress" : "What do you want to focus on?"}</h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); updatePreferences({ focusMinutes: 30 }); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 5 }); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 15 }); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed${timerRunning && timerMode === "focus" ? ", focus session active" : ""} in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={`${index < completedSessions % 4 ? "preset-dot-complete" : ""} ${timerRunning && timerMode === "focus" && index === completedSessions % 4 ? "preset-dot-active" : ""}`} />)}</span></div>}
+            {focusSelectionView && <div className="focus-prompt"><h1 aria-live="polite"><AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={focusView ? `${timerRunning ? "running" : "paused"}-${timerMode}` : "focus-prompt"}
+                initial={{ opacity: 0, y: 3 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              >
+                {focusView
+                  ? timerRunning
+                    ? "Session progress"
+                    : timerMode === "focus"
+                      ? "Pause is part of the process. Take a breath, then keep going."
+                      : "Enjoy this moment to recharge. You’re making progress."
+                  : "What do you want to focus on?"}
+              </motion.span>
+            </AnimatePresence></h1><div className="focus-presets" role="tablist"><button className={timerMode === "focus" ? "preset-active" : ""} onClick={() => { setTimerMode("focus"); updatePreferences({ focusMinutes: 30 }); setSecondsLeft(30 * 60); }}>FOCUS</button><button className={timerMode === "break" && breakMinutes === 5 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 5 }); setSecondsLeft(5 * 60); }}>SHORT BREAK</button><button className={timerMode === "break" && breakMinutes === 15 ? "preset-active" : ""} onClick={() => { setTimerMode("break"); updatePreferences({ breakMinutes: 15 }); setSecondsLeft(15 * 60); }}>LONG BREAK</button></div><span className="preset-dots" aria-label={`${completedSessions % 4} of 4 focus sessions completed${timerRunning && timerMode === "focus" ? ", focus session active" : ""} in this cycle`}>{[0, 1, 2, 3].map((index) => <i key={index} className={`${index < completedSessions % 4 ? "preset-dot-complete" : ""} ${timerRunning && timerMode === "focus" && index === completedSessions % 4 ? "preset-dot-active" : ""}`} />)}</span></div>}
             {showGreeting && !focusSelectionView && !focusView && <p className="clock-greeting">{clock && clock.getHours() < 12 ? "Good morning" : clock && clock.getHours() < 18 ? "Good afternoon" : "Good evening"}, {greetingName}.</p>}
             {!focusSelectionView && !focusView ? (
               <div className="clock-readout clock-static" aria-label="Current time">
@@ -1094,11 +1110,6 @@ export default function Workspace() {
               <button className="clock-control-main" onClick={startTimerMode}>{timerRunning ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}{timerRunning ? `PAUSE ${timerMode.toUpperCase()}` : `START ${timerMode.toUpperCase()}`}</button>
               <button className="clock-control" onClick={skipFocus} aria-label="End focus timer"><SkipForward size={15} /></button>
             </div>}
-            {focusView && !timerRunning && <p className="focus-pause-message">
-              {timerMode === "focus"
-                ? "Pause is part of the process. Take a breath, then keep going."
-                : "Enjoy this moment to recharge. You’re making progress."}
-            </p>}
             {focusSelectionView && !focusView && <button className="begin-focus" onClick={startFocus}><Play size={12} fill="currentColor" /> START {timerMode.toUpperCase()} <span>{timerMode === "focus" ? focusMinutes : breakMinutes} MIN</span></button>}
           </motion.div>}
         </AnimatePresence>

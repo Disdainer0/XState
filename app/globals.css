@@ -250,7 +250,6 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 1px solid 
 .clock-center:hover .begin-focus, .begin-focus:focus-visible { opacity: 1; }
 .begin-focus span { margin-left: 6px; color: rgba(255,255,255,.5); }
 .focus-clock-controls { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
-.focus-pause-message { margin: 13px 0 0; color: rgba(255,255,255,.58); font-size: 8px; letter-spacing: .3px; line-height: 1.8; text-align: center; }
 .clock-control, .clock-control-main { display: inline-flex; min-height: 34px; align-items: center; justify-content: center; gap: 7px; padding: 0 10px; border: 1px solid rgba(255,255,255,.23); border-radius: 4px; background: rgba(0,0,0,.34); color: rgba(255,255,255,.86); cursor: pointer; font-size: 8px; letter-spacing: .4px; }
 .clock-control { width: 34px; padding: 0; }
 .clock-control-main:hover, .clock-control:hover { background: rgba(255,255,255,.13); }

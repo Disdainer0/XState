@@ -297,6 +297,15 @@ export default function Workspace() {
     setWorkspaceSyncStatus(navigator.onLine ? "connecting" : "offline");
     let retryOnFailure = false;
     let conflictAttempts = 0;
+    const deferConflictedSave = () => {
+      retryOnFailure = true;
+      setAccountError((current) =>
+        current.startsWith("Could not save account data: The cloud workspace kept changing")
+          ? ""
+          : current,
+      );
+      setWorkspaceSyncStatus(navigator.onLine ? "connecting" : "offline");
+    };
     try {
       while (workspaceSaveQueueRef.current.length > 0) {
         if (
@@ -344,6 +353,7 @@ export default function Workspace() {
           }
           localStorage.setItem("xstate-active-account", accountUserId);
           localStorage.setItem("xstate-workspace-owner", accountUserId);
+          localStorage.removeItem("xstate-guest-mode");
           if (workspaceSaveQueueRef.current[0] &&
             areWorkspaceBackupsEqual(workspaceSaveQueueRef.current[0], backup)) {
             workspaceSaveQueueRef.current.shift();
@@ -370,13 +380,15 @@ export default function Workspace() {
         if (cloudWorkspaceRevisionRef.current !== null && result.revision < cloudWorkspaceRevisionRef.current) {
           conflictAttempts += 1;
           if (conflictAttempts >= 6) {
-            throw new Error("The cloud workspace kept changing while it was being saved. Changes remain queued and will retry.");
+            deferConflictedSave();
+            return;
           }
           continue;
         }
         conflictAttempts += 1;
         if (conflictAttempts >= 6) {
-          throw new Error("The cloud workspace kept changing while it was being saved. Changes remain queued and will retry.");
+          deferConflictedSave();
+          return;
         }
         const localBackup = createWorkspaceBackup();
         const base = lastSyncedWorkspaceRef.current ?? createEmptyWorkspaceBackup();
@@ -559,10 +571,11 @@ export default function Workspace() {
         const localBackup = createWorkspaceBackup();
         const owner = localStorage.getItem("xstate-workspace-owner");
         const hasPendingLocalChanges = localStorage.getItem(workspaceDirtyStorageKey) === "true";
+        const isGuestMode = localStorage.getItem("xstate-guest-mode") === "true";
         let checkpoint: WorkspaceSyncCheckpoint | null = null;
-        if (owner === accountUserId) {
+        if (owner && (owner === accountUserId || isGuestMode)) {
           try {
-            checkpoint = readWorkspaceSyncCheckpoint(accountUserId);
+            checkpoint = readWorkspaceSyncCheckpoint(owner);
           } catch (checkpointError) {
             console.error("Could not read the local workspace sync checkpoint.", checkpointError);
           }
@@ -579,7 +592,15 @@ export default function Workspace() {
           mergeBase = createEmptyWorkspaceBackup();
           hasLocalChanges = hasPendingLocalChanges || hasWorkspaceData(localBackup);
         } else if (owner !== accountUserId && (hasPendingLocalChanges || hasWorkspaceData(localBackup))) {
-          setRecoveryBackups(archiveWorkspaceBackup(localBackup, owner));
+          if (isGuestMode) {
+            mergeBase = checkpoint?.backup ?? createEmptyWorkspaceBackup();
+            hasLocalChanges = hasPendingLocalChanges ||
+              (checkpoint
+                ? !areWorkspaceBackupsEqual(localBackup, checkpoint.backup)
+                : hasWorkspaceData(localBackup));
+          } else {
+            setRecoveryBackups(archiveWorkspaceBackup(localBackup, owner));
+          }
         }
 
         if (hasLocalChanges) {

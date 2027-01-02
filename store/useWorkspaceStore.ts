@@ -32,11 +32,26 @@ export const defaultWorkspacePreferences: WorkspacePreferences = {
 };
 
 export const workspaceDirtyStorageKey = "xstate-workspace-dirty";
+const workspaceStoragePrefix = "xstate-workspace:";
+const workspaceScopedDirtyPrefix = `${workspaceDirtyStorageKey}:`;
+let activeWorkspaceScope = "guest";
+let activeWorkspaceStorageName: string | null = null;
+let pendingWorkspaceScope: { name: string; promise: Promise<void> } | null = null;
+let switchingWorkspaceScope = false;
 
 function markWorkspaceDirty() {
   if (typeof window !== "undefined") {
-    window.localStorage.setItem(workspaceDirtyStorageKey, "true");
+    window.localStorage.setItem(`${workspaceScopedDirtyPrefix}${activeWorkspaceScope}`, "true");
   }
+}
+
+export function getWorkspaceDirtyStorageKey() {
+  return `${workspaceScopedDirtyPrefix}${activeWorkspaceScope}`;
+}
+
+export function isWorkspaceStorageScopeActive(scope: "guest" | `account:${string}`) {
+  return activeWorkspaceScope === scope &&
+    activeWorkspaceStorageName === `${workspaceStoragePrefix}${scope}`;
 }
 
 type WorkspaceState = {
@@ -94,7 +109,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       tasks: [],
       completedSessions: 0,
       sessionCounters: {},
-      preferences: readLegacyPreferences(),
+      preferences: { ...defaultWorkspacePreferences },
       addTask: (title) => {
         markWorkspaceDirty();
         set((state) => ({
@@ -155,11 +170,95 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           completedSessions,
           sessionCounters,
           preferences: {
-            ...readLegacyPreferences(),
+            ...defaultWorkspacePreferences,
             ...(persisted.preferences ?? {}),
           },
         };
       },
+      merge: (persistedState, currentState) => {
+        const persisted = persistedState && typeof persistedState === "object"
+          ? persistedState as Partial<WorkspaceState>
+          : {};
+        const emptyState = switchingWorkspaceScope
+          ? {
+            tasks: [],
+            completedSessions: 0,
+            sessionCounters: {},
+            preferences: { ...defaultWorkspacePreferences },
+          }
+          : {};
+        return {
+          ...currentState,
+          ...emptyState,
+          ...persisted,
+        };
+      },
+      skipHydration: true,
     },
   ),
 );
+
+export async function setWorkspaceStorageScope(scope: "guest" | `account:${string}`) {
+  if (typeof window === "undefined") return;
+  const storageName = `${workspaceStoragePrefix}${scope}`;
+  if (activeWorkspaceStorageName === storageName) return;
+  if (pendingWorkspaceScope?.name === storageName) return pendingWorkspaceScope.promise;
+
+  const previousScope = pendingWorkspaceScope?.promise.catch(() => undefined) ?? Promise.resolve();
+  const promise = previousScope.then(async () => {
+    if (activeWorkspaceStorageName === storageName) return;
+    const storage = window.localStorage;
+    storage.removeItem("xstate-workspace-recovery");
+    const scopedValue = storage.getItem(storageName);
+    const legacyOwner = storage.getItem("xstate-workspace-owner");
+    const legacyGuestMode = storage.getItem("xstate-guest-mode") === "true";
+    const canMigrateLegacy = scope === "guest"
+      ? !legacyOwner
+      : legacyOwner === scope.slice("account:".length) && !legacyGuestMode;
+    const legacyValue = scopedValue === null ? storage.getItem("xstate-workspace") : null;
+    let legacyPreferences: WorkspacePreferences | null = null;
+    let migratedLegacyWorkspace = false;
+
+    if (scopedValue === null && canMigrateLegacy) {
+      if (legacyValue !== null) {
+        storage.setItem(storageName, legacyValue);
+        migratedLegacyWorkspace = true;
+      }
+      const legacyDirty = storage.getItem(workspaceDirtyStorageKey);
+      if (legacyDirty === "true") {
+        storage.setItem(`${workspaceScopedDirtyPrefix}${scope}`, "true");
+      }
+      if (scope === "guest" && legacyValue === null && !(legacyOwner && legacyGuestMode)) {
+        legacyPreferences = readLegacyPreferences();
+      }
+    }
+    if (legacyOwner && legacyGuestMode && legacyValue !== null) {
+      storage.setItem("xstate-workspace:legacy-unassigned", legacyValue);
+      storage.removeItem("xstate-workspace");
+      storage.removeItem(workspaceDirtyStorageKey);
+    }
+
+    switchingWorkspaceScope = true;
+    try {
+      useWorkspaceStore.persist.setOptions({ name: storageName });
+      await useWorkspaceStore.persist.rehydrate();
+      activeWorkspaceScope = scope;
+      activeWorkspaceStorageName = storageName;
+      if (legacyPreferences) {
+        useWorkspaceStore.setState({ preferences: legacyPreferences });
+      }
+      if (migratedLegacyWorkspace) {
+        storage.removeItem("xstate-workspace");
+        storage.removeItem(workspaceDirtyStorageKey);
+      }
+    } finally {
+      switchingWorkspaceScope = false;
+    }
+  });
+  pendingWorkspaceScope = { name: storageName, promise };
+  try {
+    await promise;
+  } finally {
+    if (pendingWorkspaceScope?.promise === promise) pendingWorkspaceScope = null;
+  }
+}

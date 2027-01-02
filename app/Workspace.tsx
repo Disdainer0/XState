@@ -10,8 +10,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "./AuthProvider";
-import { useWorkspaceStore, workspaceDirtyStorageKey } from "@/store/useWorkspaceStore";
-import { applyWorkspaceBackup, archiveWorkspaceBackup, createEmptyWorkspaceBackup, createWorkspaceBackup, hasWorkspaceData, mergeWorkspaceBackups, mergeWorkspaceChanges, parseWorkspaceBackup, readWorkspaceRecoveryBackups, removeWorkspaceRecoveryBackup, type WorkspaceBackup, type WorkspaceRecoveryBackup } from "@/utils/workspace-backup";
+import { getWorkspaceDirtyStorageKey, isWorkspaceStorageScopeActive, setWorkspaceStorageScope, useWorkspaceStore } from "@/store/useWorkspaceStore";
+import { applyWorkspaceBackup, createEmptyWorkspaceBackup, createWorkspaceBackup, mergeWorkspaceChanges, parseWorkspaceBackup, type WorkspaceBackup } from "@/utils/workspace-backup";
 import AuthPanel from "./AuthPanel";
 import NoteEditor from "./NoteEditor";
 import { customWallpapers } from "./custom-wallpapers.generated";
@@ -148,6 +148,8 @@ export default function Workspace() {
   const [settingSection, setSettingSection] = useState<SettingName>("Themes");
   const [guestAccepted, setGuestAccepted] = useState(false);
   const [guestModeReady, setGuestModeReady] = useState(false);
+  const [workspaceScopeReady, setWorkspaceScopeReady] = useState(false);
+  const [workspaceScopeError, setWorkspaceScopeError] = useState("");
   const [authDialogOpen, setAuthDialogOpen] = useState(false);
   const [authDialogMode, setAuthDialogMode] = useState<"signup" | "login">("signup");
   const [workspaceReadyFor, setWorkspaceReadyFor] = useState<string | null>(null);
@@ -158,7 +160,6 @@ export default function Workspace() {
   const [displayNameDraft, setDisplayNameDraft] = useState("");
   const [nameEditing, setNameEditing] = useState(false);
   const [accountBusy, setAccountBusy] = useState(false);
-  const [recoveryBackups, setRecoveryBackups] = useState<WorkspaceRecoveryBackup[]>([]);
   const [musicTab, setMusicTab] = useState("Sounds");
   const [sceneCategory, setSceneCategory] = useState("All");
   const [selectedMusic, setSelectedMusic] = useState("");
@@ -188,8 +189,10 @@ export default function Workspace() {
   const workspaceReadyUserIdRef = useRef<string | null>(null);
   const workspaceSyncInProgressRef = useRef(false);
   const workspaceSaveQueueRef = useRef<WorkspaceBackup[]>([]);
+  const pendingRealtimeWorkspaceRef = useRef<{ backup: unknown; revision: number } | null>(null);
   const workspaceQueueUserIdRef = useRef<string | undefined>(undefined);
   const workspaceSyncRetryTimerRef = useRef<number | null>(null);
+  const workspaceSaveDebounceTimerRef = useRef<number | null>(null);
   const workspaceLoadRetryTimerRef = useRef<number | null>(null);
   const workspaceRetryAttemptRef = useRef(0);
   const workspaceSyncFunctionRef = useRef<() => Promise<void>>(async () => {});
@@ -212,6 +215,10 @@ export default function Workspace() {
   const currentScene = scenes[activeScene];
   const background = customBackground || sceneUrl(currentScene.image);
   const userId = user?.id;
+  const expectedWorkspaceScope = userId ? `account:${userId}` as const : "guest";
+  const workspaceDataReady = workspaceScopeReady &&
+    isWorkspaceStorageScopeActive(expectedWorkspaceScope) &&
+    (!userId || workspaceReadyFor === userId);
   activeUserIdRef.current = userId;
   workspaceReadyUserIdRef.current = workspaceReadyFor;
 
@@ -247,14 +254,20 @@ export default function Workspace() {
     if (!Number.isSafeInteger(revision) || revision < 1) {
       throw new Error("The cloud workspace revision is invalid.");
     }
+    if (workspaceSyncInProgressRef.current) {
+      if (
+        !pendingRealtimeWorkspaceRef.current ||
+        revision > pendingRealtimeWorkspaceRef.current.revision
+      ) {
+        pendingRealtimeWorkspaceRef.current = { backup: value, revision };
+      }
+      return;
+    }
     if (cloudWorkspaceRevisionRef.current !== null && revision <= cloudWorkspaceRevisionRef.current) return;
     const backup = parseWorkspaceBackup(value);
     const localBackup = createWorkspaceBackup();
     const base = lastSyncedWorkspaceRef.current ?? createEmptyWorkspaceBackup();
     const reconciliation = mergeWorkspaceChanges(base, localBackup, backup);
-    if (reconciliation.hasConflicts && userId) {
-      setRecoveryBackups(archiveWorkspaceBackup(localBackup, userId));
-    }
 
     lastSyncedWorkspaceRef.current = backup;
     cloudWorkspaceRevisionRef.current = revision;
@@ -266,9 +279,9 @@ export default function Workspace() {
       applyWorkspaceToView(reconciliation.backup);
     }
     if (areWorkspaceBackupsEqual(reconciliation.backup, backup)) {
-      localStorage.removeItem(workspaceDirtyStorageKey);
+      localStorage.removeItem(getWorkspaceDirtyStorageKey());
     } else {
-      localStorage.setItem(workspaceDirtyStorageKey, "true");
+      localStorage.setItem(getWorkspaceDirtyStorageKey(), "true");
     }
     if (userId) {
       localStorage.setItem("xstate-active-account", userId);
@@ -276,7 +289,7 @@ export default function Workspace() {
     }
     setWorkspaceSyncStatus(workspaceSaveQueueRef.current.length > 0 ? "connecting" : "connected");
     setAccountError("");
-    if (workspaceSaveQueueRef.current.length > 0) {
+    if (workspaceSaveQueueRef.current.length > 0 && workspaceSyncRetryTimerRef.current === null) {
       void workspaceSyncFunctionRef.current();
     }
   }, [applyWorkspaceToView, userId]);
@@ -285,10 +298,14 @@ export default function Workspace() {
     const accountUserId = userId;
     if (!accountUserId || workspaceReadyFor !== accountUserId) return;
     if (workspaceSyncInProgressRef.current) return;
+    if (workspaceSaveDebounceTimerRef.current !== null) {
+      window.clearTimeout(workspaceSaveDebounceTimerRef.current);
+      workspaceSaveDebounceTimerRef.current = null;
+    }
     if (workspaceSaveQueueRef.current.length === 0) {
       const currentBackup = createWorkspaceBackup();
       if (lastSyncedWorkspaceRef.current && areWorkspaceBackupsEqual(currentBackup, lastSyncedWorkspaceRef.current)) {
-        localStorage.removeItem(workspaceDirtyStorageKey);
+        localStorage.removeItem(getWorkspaceDirtyStorageKey());
         return;
       }
       workspaceSaveQueueRef.current.push(currentBackup);
@@ -363,8 +380,8 @@ export default function Workspace() {
             !areWorkspaceBackupsEqual(createWorkspaceBackup(), lastSyncedWorkspaceRef.current)) {
             workspaceSaveQueueRef.current.push(createWorkspaceBackup());
           }
-          if (workspaceSaveQueueRef.current.length === 0) localStorage.removeItem(workspaceDirtyStorageKey);
-          else localStorage.setItem(workspaceDirtyStorageKey, "true");
+          if (workspaceSaveQueueRef.current.length === 0) localStorage.removeItem(getWorkspaceDirtyStorageKey());
+          else localStorage.setItem(getWorkspaceDirtyStorageKey(), "true");
           setAccountError("");
           setWorkspaceSyncStatus(workspaceSaveQueueRef.current.length > 0
             ? "connecting"
@@ -373,6 +390,10 @@ export default function Workspace() {
           if (workspaceSyncRetryTimerRef.current !== null) {
             window.clearTimeout(workspaceSyncRetryTimerRef.current);
             workspaceSyncRetryTimerRef.current = null;
+          }
+          if (workspaceSaveDebounceTimerRef.current !== null) {
+            window.clearTimeout(workspaceSaveDebounceTimerRef.current);
+            workspaceSaveDebounceTimerRef.current = null;
           }
           continue;
         }
@@ -393,9 +414,6 @@ export default function Workspace() {
         const localBackup = createWorkspaceBackup();
         const base = lastSyncedWorkspaceRef.current ?? createEmptyWorkspaceBackup();
         const reconciliation = mergeWorkspaceChanges(base, localBackup, cloudBackup);
-        if (reconciliation.hasConflicts) {
-          setRecoveryBackups(archiveWorkspaceBackup(localBackup, accountUserId));
-        }
         cloudWorkspaceRevisionRef.current = result.revision;
         lastSyncedWorkspaceRef.current = cloudBackup;
         workspaceSaveQueueRef.current = areWorkspaceBackupsEqual(reconciliation.backup, cloudBackup)
@@ -406,12 +424,12 @@ export default function Workspace() {
           applyWorkspaceToView(reconciliation.backup);
         }
         if (areWorkspaceBackupsEqual(reconciliation.backup, cloudBackup)) {
-          localStorage.removeItem(workspaceDirtyStorageKey);
+          localStorage.removeItem(getWorkspaceDirtyStorageKey());
           setAccountError("");
           setWorkspaceSyncStatus("connected");
           continue;
         }
-        localStorage.setItem(workspaceDirtyStorageKey, "true");
+        localStorage.setItem(getWorkspaceDirtyStorageKey(), "true");
       }
       setWorkspaceSyncStatus(navigator.onLine ? "connected" : "offline");
     } catch (error) {
@@ -426,8 +444,11 @@ export default function Workspace() {
       } else if (workspaceSaveQueueRef.current.length > 0) {
         window.setTimeout(() => void workspaceSyncFunctionRef.current(), 0);
       }
+      const pendingUpdate = pendingRealtimeWorkspaceRef.current;
+      pendingRealtimeWorkspaceRef.current = null;
+      if (pendingUpdate) receiveWorkspaceUpdate(pendingUpdate.backup, pendingUpdate.revision);
     }
-  }, [applyWorkspaceToView, scheduleWorkspaceRetry, supabase, userId, workspaceReadyFor]);
+  }, [applyWorkspaceToView, receiveWorkspaceUpdate, scheduleWorkspaceRetry, supabase, userId, workspaceReadyFor]);
   workspaceSyncFunctionRef.current = syncAccountWorkspace;
 
   const enqueueWorkspaceSnapshot = useCallback((backup = createWorkspaceBackup()) => {
@@ -439,15 +460,37 @@ export default function Workspace() {
     const queue = workspaceSaveQueueRef.current;
     const previous = queue[queue.length - 1] ?? lastSyncedWorkspaceRef.current;
     if (previous && areWorkspaceBackupsEqual(previous, backup)) {
-      if (queue.length > 0 && workspaceSyncRetryTimerRef.current === null) {
-        void workspaceSyncFunctionRef.current();
+      if (
+        queue.length > 0 &&
+        workspaceSyncRetryTimerRef.current === null &&
+        workspaceSaveDebounceTimerRef.current === null
+      ) {
+        workspaceSaveDebounceTimerRef.current = window.setTimeout(() => {
+          workspaceSaveDebounceTimerRef.current = null;
+          void workspaceSyncFunctionRef.current();
+        }, 500);
       }
       return;
     }
-    queue.push(backup);
-    localStorage.setItem(workspaceDirtyStorageKey, "true");
-    if (workspaceSyncRetryTimerRef.current === null) {
-      void workspaceSyncFunctionRef.current();
+    if (workspaceSyncInProgressRef.current) {
+      queue.splice(1, Math.max(0, queue.length - 1), backup);
+    } else if (queue.length > 0) {
+      queue.splice(0, queue.length, backup);
+    } else {
+      queue.push(backup);
+    }
+    localStorage.setItem(getWorkspaceDirtyStorageKey(), "true");
+    if (
+      workspaceSyncRetryTimerRef.current === null &&
+      !workspaceSyncInProgressRef.current
+    ) {
+      if (workspaceSaveDebounceTimerRef.current !== null) {
+        window.clearTimeout(workspaceSaveDebounceTimerRef.current);
+      }
+      workspaceSaveDebounceTimerRef.current = window.setTimeout(() => {
+        workspaceSaveDebounceTimerRef.current = null;
+        void workspaceSyncFunctionRef.current();
+      }, 500);
     }
   }, [userId, workspaceReadyFor]);
 
@@ -461,6 +504,23 @@ export default function Workspace() {
   }, [enqueueWorkspaceSnapshot, userId, workspaceReadyFor]);
 
   useEffect(() => {
+    let cancelled = false;
+    setWorkspaceScopeReady(false);
+    setWorkspaceScopeError("");
+    const scope = userId ? `account:${userId}` as const : "guest";
+    void setWorkspaceStorageScope(scope).then(() => {
+      if (!cancelled) setWorkspaceScopeReady(true);
+    }).catch((error: unknown) => {
+      if (!cancelled) {
+        setWorkspaceScopeError(`Could not open local workspace: ${error instanceof Error ? error.message : "Unknown error"}`);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  useEffect(() => {
     const isLegacyHandoffTab = new URLSearchParams(window.location.search).get("notionAuth") === "1";
     const isGuest = localStorage.getItem("xstate-guest-mode") === "true";
     setGuestAccepted(!isLegacyHandoffTab && isGuest);
@@ -471,11 +531,6 @@ export default function Workspace() {
       }
     }
     window.addEventListener("storage", syncGuestMode);
-    try {
-      setRecoveryBackups(readWorkspaceRecoveryBackups());
-    } catch (error) {
-      setAccountError(`Could not read local recovery data: ${error instanceof Error ? error.message : "Unknown error"}`);
-    }
     return () => window.removeEventListener("storage", syncGuestMode);
   }, []);
 
@@ -500,6 +555,10 @@ export default function Workspace() {
         window.clearTimeout(workspaceSyncRetryTimerRef.current);
         workspaceSyncRetryTimerRef.current = null;
       }
+      if (workspaceSaveDebounceTimerRef.current !== null) {
+        window.clearTimeout(workspaceSaveDebounceTimerRef.current);
+        workspaceSaveDebounceTimerRef.current = null;
+      }
       if (workspaceLoadRetryTimerRef.current !== null) {
         window.clearTimeout(workspaceLoadRetryTimerRef.current);
         workspaceLoadRetryTimerRef.current = null;
@@ -516,6 +575,10 @@ export default function Workspace() {
         window.clearTimeout(workspaceSyncRetryTimerRef.current);
         workspaceSyncRetryTimerRef.current = null;
       }
+      if (workspaceSaveDebounceTimerRef.current !== null) {
+        window.clearTimeout(workspaceSaveDebounceTimerRef.current);
+        workspaceSaveDebounceTimerRef.current = null;
+      }
     }
     let cancelled = false;
     setWorkspaceReadyFor(null);
@@ -525,6 +588,17 @@ export default function Workspace() {
     lastSyncedWorkspaceRef.current = null;
     cloudWorkspaceRevisionRef.current = null;
     async function loadWorkspace() {
+      try {
+        await setWorkspaceStorageScope(`account:${accountUserId}`);
+      } catch (scopeError) {
+        if (!cancelled) {
+          setAccountError(`Could not open local workspace: ${scopeError instanceof Error ? scopeError.message : "Unknown error"}`);
+          setWorkspaceSyncStatus("error");
+          scheduleWorkspaceLoadRetry();
+        }
+        return;
+      }
+      if (cancelled) return;
       const { data, error } = await supabase
         .from("user_workspaces")
         .select("data, revision")
@@ -534,26 +608,17 @@ export default function Workspace() {
       if (error) {
         setAccountError(`Could not load account data: ${error.message}`);
         setWorkspaceSyncStatus(navigator.onLine ? "error" : "offline");
-        const owner = localStorage.getItem("xstate-workspace-owner");
         const localBackup = createWorkspaceBackup();
         let checkpoint: WorkspaceSyncCheckpoint | null = null;
-        if (owner === accountUserId) {
-          try {
-            checkpoint = readWorkspaceSyncCheckpoint(accountUserId);
-          } catch (checkpointError) {
-            console.error("Could not read the local workspace sync checkpoint.", checkpointError);
-          }
-        } else if (owner && owner !== accountUserId && (hasWorkspaceData(localBackup) || localStorage.getItem(workspaceDirtyStorageKey) === "true")) {
-          setRecoveryBackups(archiveWorkspaceBackup(localBackup, owner));
-          applyWorkspaceToView(createEmptyWorkspaceBackup());
+        try {
+          checkpoint = readWorkspaceSyncCheckpoint(accountUserId);
+        } catch (checkpointError) {
+          console.error("Could not read the local workspace sync checkpoint.", checkpointError);
         }
-        const fallback = owner === accountUserId || !owner
-          ? localBackup
-          : createEmptyWorkspaceBackup();
         lastSyncedWorkspaceRef.current = checkpoint?.backup ?? createEmptyWorkspaceBackup();
         cloudWorkspaceRevisionRef.current = checkpoint?.revision ?? null;
-        if (!areWorkspaceBackupsEqual(fallback, lastSyncedWorkspaceRef.current)) {
-          localStorage.setItem(workspaceDirtyStorageKey, "true");
+        if (!areWorkspaceBackupsEqual(localBackup, lastSyncedWorkspaceRef.current)) {
+          localStorage.setItem(getWorkspaceDirtyStorageKey(), "true");
         }
         setWorkspaceReadyFor(accountUserId);
         scheduleWorkspaceLoadRetry();
@@ -569,46 +634,22 @@ export default function Workspace() {
         if (cancelled) return;
 
         const localBackup = createWorkspaceBackup();
-        const owner = localStorage.getItem("xstate-workspace-owner");
-        const hasPendingLocalChanges = localStorage.getItem(workspaceDirtyStorageKey) === "true";
-        const isGuestMode = localStorage.getItem("xstate-guest-mode") === "true";
+        const hasPendingLocalChanges = localStorage.getItem(getWorkspaceDirtyStorageKey()) === "true";
         let checkpoint: WorkspaceSyncCheckpoint | null = null;
-        if (owner && (owner === accountUserId || isGuestMode)) {
-          try {
-            checkpoint = readWorkspaceSyncCheckpoint(owner);
-          } catch (checkpointError) {
-            console.error("Could not read the local workspace sync checkpoint.", checkpointError);
-          }
+        try {
+          checkpoint = readWorkspaceSyncCheckpoint(accountUserId);
+        } catch (checkpointError) {
+          console.error("Could not read the local workspace sync checkpoint.", checkpointError);
         }
 
         let backup = cloudBackup;
-        let hasLocalChanges = false;
-        let mergeBase = cloudBackup;
-        if (owner === accountUserId) {
-          mergeBase = checkpoint?.backup ?? cloudBackup;
-          hasLocalChanges = hasPendingLocalChanges ||
-            (checkpoint !== null && !areWorkspaceBackupsEqual(localBackup, checkpoint.backup));
-        } else if (!owner) {
-          mergeBase = createEmptyWorkspaceBackup();
-          hasLocalChanges = hasPendingLocalChanges || hasWorkspaceData(localBackup);
-        } else if (owner !== accountUserId && (hasPendingLocalChanges || hasWorkspaceData(localBackup))) {
-          if (isGuestMode) {
-            mergeBase = checkpoint?.backup ?? createEmptyWorkspaceBackup();
-            hasLocalChanges = hasPendingLocalChanges ||
-              (checkpoint
-                ? !areWorkspaceBackupsEqual(localBackup, checkpoint.backup)
-                : hasWorkspaceData(localBackup));
-          } else {
-            setRecoveryBackups(archiveWorkspaceBackup(localBackup, owner));
-          }
-        }
+        const mergeBase = checkpoint?.backup ?? cloudBackup;
+        const hasLocalChanges = hasPendingLocalChanges ||
+          (checkpoint !== null && !areWorkspaceBackupsEqual(localBackup, checkpoint.backup));
 
         if (hasLocalChanges) {
           const reconciliation = mergeWorkspaceChanges(mergeBase, localBackup, cloudBackup);
           backup = reconciliation.backup;
-          if (reconciliation.hasConflicts) {
-            setRecoveryBackups(archiveWorkspaceBackup(localBackup, owner));
-          }
         }
 
         lastSyncedWorkspaceRef.current = cloudBackup;
@@ -619,9 +660,9 @@ export default function Workspace() {
         localStorage.setItem("xstate-active-account", accountUserId);
         localStorage.setItem("xstate-workspace-owner", accountUserId);
         if (areWorkspaceBackupsEqual(backup, cloudBackup)) {
-          localStorage.removeItem(workspaceDirtyStorageKey);
+          localStorage.removeItem(getWorkspaceDirtyStorageKey());
         } else {
-          localStorage.setItem(workspaceDirtyStorageKey, "true");
+          localStorage.setItem(getWorkspaceDirtyStorageKey(), "true");
         }
         setAccountError("");
         setWorkspaceReadyFor(accountUserId);
@@ -755,10 +796,10 @@ export default function Workspace() {
   }, [note]);
 
   useEffect(() => {
-    if (!timerRunning) return;
+    if (!timerRunning || !workspaceDataReady) return;
     const id = window.setInterval(() => setSecondsLeft((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearInterval(id);
-  }, [timerRunning]);
+  }, [timerRunning, workspaceDataReady]);
 
   useEffect(() => {
     if (!resetConfirmationOpen) return;
@@ -780,7 +821,7 @@ export default function Workspace() {
   }, [ambientSecondsLeft]);
 
   useEffect(() => {
-    if (!timerRunning || secondsLeft !== 0) return;
+    if (!timerRunning || secondsLeft !== 0 || !workspaceDataReady) return;
     setTimerRunning(false);
     if (timerMode === "focus") {
       completeSession();
@@ -791,7 +832,7 @@ export default function Workspace() {
       setTimerMode("focus");
       setSecondsLeft(focusMinutes * 60);
     }
-  }, [timerRunning, secondsLeft, timerMode, breakMinutes, focusMinutes, completeSession]);
+  }, [timerRunning, secondsLeft, timerMode, breakMinutes, focusMinutes, completeSession, workspaceDataReady]);
 
   useEffect(() => () => {
     sourceRef.current?.stop();
@@ -803,27 +844,6 @@ export default function Workspace() {
     localStorage.setItem("xstate-guest-mode", "true");
     localStorage.removeItem("xstate-active-account");
     setGuestAccepted(true);
-  }
-
-  async function restoreRecoveryBackup(archive: WorkspaceRecoveryBackup) {
-    if (userId && workspaceReadyFor !== userId) return;
-    if (archive.sourceUserId && userId && archive.sourceUserId !== userId &&
-      !window.confirm("This saved workspace came from a different account. Import its data into the current account?")) return;
-
-    setAccountBusy(true);
-    setAccountError("");
-    try {
-      const backup = mergeWorkspaceBackups(createWorkspaceBackup(), archive.backup);
-      localStorage.setItem(workspaceDirtyStorageKey, "true");
-      applyWorkspaceToView(backup);
-      removeWorkspaceRecoveryBackup(archive.id);
-      setRecoveryBackups(readWorkspaceRecoveryBackups());
-      setAccountError("");
-    } catch (error) {
-      setAccountError(`Could not restore saved workspace data: ${error instanceof Error ? error.message : "Unknown error"}`);
-    } finally {
-      setAccountBusy(false);
-    }
   }
 
   async function saveDisplayName() {
@@ -845,7 +865,7 @@ export default function Workspace() {
   async function signOut() {
     localStorage.setItem("xstate-guest-mode", "true");
     localStorage.removeItem("xstate-active-account");
-    const { error } = await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut({ scope: "local" });
     if (error) {
       localStorage.removeItem("xstate-guest-mode");
       if (userId) localStorage.setItem("xstate-active-account", userId);
@@ -858,12 +878,36 @@ export default function Workspace() {
 
   async function deleteAccount() {
     if (!window.confirm("Permanently delete your XState account and synced workspace data? This cannot be undone.")) return;
+    const deletedUserId = userId;
     setAccountBusy(true);
     const { error } = await supabase.rpc("delete_user_account");
     setAccountBusy(false);
     if (error) {
       setAccountError(`Could not delete account: ${error.message}`);
       return;
+    }
+    if (deletedUserId) {
+      localStorage.removeItem(`xstate-workspace:account:${deletedUserId}`);
+      localStorage.removeItem(`xstate-workspace-dirty:account:${deletedUserId}`);
+      localStorage.removeItem(`${workspaceSyncCheckpointPrefix}${deletedUserId}`);
+      if (localStorage.getItem("xstate-workspace-owner") === deletedUserId) {
+        localStorage.removeItem("xstate-workspace-owner");
+        localStorage.removeItem("xstate-workspace:legacy-unassigned");
+        localStorage.removeItem("xstate-workspace");
+        localStorage.removeItem("xstate-workspace-dirty");
+        for (const key of [
+          "xstate-name",
+          "xstate-note",
+          "xstate-scene",
+          "xstate-custom-background",
+          "xstate-clock-24h",
+          "xstate-show-greeting",
+          "xstate-focus-minutes",
+          "xstate-break-minutes",
+        ]) {
+          localStorage.removeItem(key);
+        }
+      }
     }
     await signOut();
   }
@@ -1042,15 +1086,16 @@ export default function Workspace() {
   }
 
   const visibleScenes = scenes.filter((scene) => sceneCategory === "All" || scene.category === sceneCategory);
-  const latestRecoveryBackup = recoveryBackups[recoveryBackups.length - 1];
-  const recoveryAction = latestRecoveryBackup && <div className="account-recovery">
-    <p>{recoveryBackups.length} saved local {recoveryBackups.length === 1 ? "snapshot" : "snapshots"} available.</p>
-    <button className="plain-setting" disabled={accountBusy || (!!userId && workspaceReadyFor !== userId)} onClick={() => void restoreRecoveryBackup(latestRecoveryBackup)}>
-      <RotateCcw size={14} /> RESTORE MOST RECENT SNAPSHOT
-    </button>
-  </div>;
-
-  if (authLoading || !guestModeReady) {
+  if (workspaceScopeError) {
+    return <main className="auth-screen"><section className="auth-card auth-result"><h1>Could not open workspace</h1><p className="auth-intro" role="alert">{workspaceScopeError}</p></section></main>;
+  }
+  if (
+    authLoading ||
+    !guestModeReady ||
+    !workspaceScopeReady ||
+    !isWorkspaceStorageScopeActive(expectedWorkspaceScope) ||
+    (userId && workspaceReadyFor !== userId)
+  ) {
     return <main className="auth-screen"><p className="auth-loading">Loading your workspace…</p></main>;
   }
 
@@ -1234,7 +1279,6 @@ export default function Workspace() {
                   <button className="plain-setting" onClick={() => void signOut()}><LogOut size={14} /> SIGN OUT</button>
                   <button className="account-delete" disabled={accountBusy} onClick={() => void deleteAccount()}><Trash2 size={14} /> DELETE ACCOUNT</button>
                 </div>
-                {recoveryAction}
                 <p className="account-sync-note">Your tasks, notes, and workspace preferences sync to this account.</p>
               </div>;
             })() : <div className="account-content account-guest">
@@ -1245,8 +1289,7 @@ export default function Workspace() {
                 <button className="plain-setting" onClick={() => { setAuthDialogMode("login"); setAuthDialogOpen(true); }}><LogOut size={14} /> SIGN IN</button>
                 <button className="plain-setting" onClick={() => { setAuthDialogMode("signup"); setAuthDialogOpen(true); }}><UserCircle size={14} /> CREATE ACCOUNT</button>
               </div>
-              {recoveryAction}
-              <p className="account-sync-note">Your local workspace will be copied to your account when you create one.</p>
+              <p className="account-sync-note">Guest data stays on this device and is not transferred to an account.</p>
             </div>)}
             {settingSection === "Support" && <div className="empty-setting"><HelpCircle size={28} /><h2>Need a hand?</h2><p>Use the clock to start a focus session. Your tasks and notes are available from the lower-left dock.</p><button onClick={() => setPanel(null)}>BACK TO WORKSPACE</button></div>}
             {settingSection === "What's New" && <div className="empty-setting"><Sparkles size={28} /><h2>XState updates</h2><p>This workspace includes focus and break timers, task tracking, local notes, ambient sound, and custom scenes.</p></div>}

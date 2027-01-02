@@ -25,5 +25,9 @@ export function createClient() {
     return embeddedClient;
   }
 
-  return createBrowserClient(supabaseUrl, supabaseKey);
+  return createBrowserClient(supabaseUrl, supabaseKey, {
+    auth: {
+      experimental: { appendPkceFlowIdToRedirects: true },
+    },
+  });
 }

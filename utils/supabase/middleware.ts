@@ -39,7 +39,24 @@ export async function updateSession(request: NextRequest) {
   });
 
   const { error } = await supabase.auth.getUser();
-  if (error && error.name !== "AuthSessionMissingError") throw error;
+  if (error && error.name !== "AuthSessionMissingError") {
+    if (error.status === 400 || error.status === 401) {
+      const { error: signOutError } = await supabase.auth.signOut({ scope: "local" });
+      if (signOutError) {
+        console.error("Could not clear an invalid Supabase session cookie.", {
+          code: signOutError.code,
+          status: signOutError.status,
+          message: signOutError.message,
+        });
+      }
+    } else {
+      console.warn("Could not refresh the Supabase session in middleware.", {
+        name: error.name,
+        status: error.status,
+        message: error.message,
+      });
+    }
+  }
 
   return supabaseResponse;
 }

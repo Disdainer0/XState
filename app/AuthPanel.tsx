@@ -4,7 +4,7 @@ import { type FormEvent, type MouseEvent, useCallback, useEffect, useRef, useSta
 import { ArrowLeft, Check, Eye, EyeOff, X } from "lucide-react";
 import Link from "next/link";
 import { useAuth } from "./AuthProvider";
-import { authHandoffFailureMessages } from "@/utils/auth-handoff";
+import { authHandoffFailureMessages, safeInternalPath } from "@/utils/auth-handoff";
 
 type AuthMode = "signup" | "login" | "forgot";
 
@@ -74,13 +74,7 @@ export default function AuthPanel({ variant, initialMode = "signup", allowGuest 
     const search = new URLSearchParams(window.location.search);
     const handoff = new URL("/auth/handoff", window.location.origin);
     handoff.searchParams.set("nonce", nonce);
-    const returnTo = search.get("returnTo");
-    if (returnTo?.startsWith("/")) {
-      const returnUrl = new URL(returnTo, window.location.origin);
-      if (returnUrl.origin === window.location.origin) {
-        handoff.searchParams.set("returnTo", `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`);
-      }
-    }
+    handoff.searchParams.set("returnTo", safeInternalPath(search.get("returnTo")));
     return `${handoff.pathname}${handoff.search}`;
   }, [getHandoffNonce]);
 

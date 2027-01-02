@@ -40,9 +40,9 @@ export default function TermsPage() {
         our <Link href="/privacy">Privacy Policy</Link>.
       </p>
       <p>
-        Guest workspace data is stored in your browser. When you sign in, you can choose whether
-        to merge local data with an existing account workspace. Keep your own copies of anything
-        important; the Service is not a guaranteed backup service.
+        Guest workspace data is stored separately in your browser and is not transferred when you
+        sign in. Account workspace data is synchronized with your account. Keep your own copies
+        of anything important; the Service is not a guaranteed backup service.
       </p>
 
       <h2>Acceptable use</h2>

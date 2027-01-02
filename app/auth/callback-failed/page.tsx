@@ -9,9 +9,9 @@ const failureMessages: Record<string, string> = {
 export default async function AuthCallbackFailed({
   searchParams,
 }: {
-  searchParams: Promise<{ reason?: string }>;
+  searchParams: Promise<{ reason?: string; errorCode?: string }>;
 }) {
-  const { reason } = await searchParams;
+  const { reason, errorCode } = await searchParams;
   const message = reason ? failureMessages[reason] : undefined;
 
   return (
@@ -20,6 +20,8 @@ export default async function AuthCallbackFailed({
         <Link className="auth-brand" href="/">XSTATE</Link>
         <h1>Could not complete sign-in</h1>
         <p className="auth-intro">{message ?? "The sign-in callback failed. Return to XState and try signing in again."}</p>
+        {errorCode && /^[a-zA-Z0-9_-]{1,64}$/.test(errorCode) &&
+          <p className="auth-intro">Supabase error code: {errorCode}</p>}
         <Link className="auth-submit auth-result-link" href="/">RETURN TO XSTATE</Link>
       </section>
     </main>

@@ -1,5 +1,4 @@
 import type { Session } from "@supabase/supabase-js";
-import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type AuthHandoffFailureStage = "origin" | "nonce" | "link.navigation" | "location.replace" | "handshake";
 
@@ -11,8 +10,20 @@ export const authHandoffFailureMessages: Record<AuthHandoffFailureStage, string>
   handshake: "The XState tab opened, but could not establish a secure connection to the Notion embed. Keep both tabs open and try again.",
 };
 
-export function authHandoffChannelName(nonce: string, secret: string) {
-  return `xstate-auth-handoff:${nonce}:${secret}`;
+export function safeInternalPath(value: string | null, fallback = "/") {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+    return fallback;
+  }
+
+  try {
+    const url = new URL(value, "https://xstate.invalid");
+    if (url.origin !== "https://xstate.invalid" || url.pathname.startsWith("//")) {
+      return fallback;
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return fallback;
+  }
 }
 
 export function authHandoffSecretStorageKey(nonce: string) {
@@ -86,80 +97,4 @@ export function sendSessionToOpener(
   send();
   if (!completed && attempts < 20) interval = window.setInterval(send, 500);
   return () => cleanup(false, false);
-}
-
-export function sendSessionViaRealtime(
-  supabase: SupabaseClient,
-  nonce: string,
-  secret: string,
-  session: Session,
-  onComplete?: (delivered: boolean) => void,
-) {
-  const channel = supabase.channel(authHandoffChannelName(nonce, secret), {
-    config: { broadcast: { self: false }, private: false },
-  });
-  let attempts = 0;
-  let interval: number | undefined;
-  let timeout: number | undefined;
-  let sending = false;
-  let completed = false;
-
-  function cleanup(delivered: boolean) {
-    if (completed) return;
-    completed = true;
-    if (interval !== undefined) window.clearInterval(interval);
-    if (timeout !== undefined) window.clearTimeout(timeout);
-    if (delivered) window.sessionStorage.removeItem(authHandoffSecretStorageKey(nonce));
-    void supabase.removeChannel(channel).then((status) => {
-      if (status !== "ok") console.error("Could not close the XState auth handoff channel.", status);
-    });
-    onComplete?.(delivered);
-  }
-
-  channel.on("broadcast", { event: "session-ack" }, ({ payload }) => {
-    if (
-      payload &&
-      typeof payload === "object" &&
-      "nonce" in payload &&
-      payload.nonce === nonce &&
-      "secret" in payload &&
-      payload.secret === secret
-    ) cleanup(true);
-  });
-
-  async function send() {
-    if (completed || sending || attempts >= 20) return;
-    sending = true;
-    attempts += 1;
-    try {
-      const status = await channel.send({
-        type: "broadcast",
-        event: "session",
-        payload: {
-          nonce,
-          secret,
-          accessToken: session.access_token,
-          refreshToken: session.refresh_token,
-        },
-      });
-      if (status === "error" && attempts >= 20) cleanup(false);
-    } catch (error) {
-      console.error("Could not send the XState auth handoff message.", error);
-      if (attempts >= 20) cleanup(false);
-    } finally {
-      sending = false;
-    }
-  }
-
-  channel.subscribe((status) => {
-    if (status === "SUBSCRIBED") {
-      void send();
-      if (interval === undefined) interval = window.setInterval(() => void send(), 500);
-      if (timeout === undefined) timeout = window.setTimeout(() => cleanup(false), 12_000);
-    } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-      cleanup(false);
-    }
-  });
-
-  return () => cleanup(false);
 }

@@ -6,8 +6,8 @@ import { useAuth } from "@/app/AuthProvider";
 import {
   authHandoffFailureMessages,
   authHandoffSecretStorageKey,
+  safeInternalPath,
   sendSessionToOpener,
-  sendSessionViaRealtime,
   type AuthHandoffFailureStage,
 } from "@/utils/auth-handoff";
 
@@ -231,14 +231,7 @@ export default function AuthHandoffPage() {
 
     const search = new URLSearchParams(window.location.search);
     const nonce = search.get("nonce");
-    const requestedReturnTo = search.get("returnTo");
-    let returnTo = "/";
-    if (requestedReturnTo?.startsWith("/")) {
-      const returnUrl = new URL(requestedReturnTo, window.location.origin);
-      if (returnUrl.origin === window.location.origin) {
-        returnTo = `${returnUrl.pathname}${returnUrl.search}${returnUrl.hash}`;
-      }
-    }
+    const returnTo = safeInternalPath(search.get("returnTo"));
 
     if (!nonce || !/^[\da-f-]{36}$/i.test(nonce)) {
       setStatus("This sign-in link is invalid. Return to the Notion embed and open XState sign in again.");
@@ -283,8 +276,6 @@ export default function AuthHandoffPage() {
     }
 
     let active = true;
-    let fallbackStarted = false;
-    let stopRealtimeHandoff: (() => void) | undefined;
     const finishHandoff = () => {
       if (!active) return;
       setStatus("Connected. Returning to XState…");
@@ -297,32 +288,20 @@ export default function AuthHandoffPage() {
         }
       }, 700);
     };
-    const startRealtimeHandoff = () => {
-      if (!active || fallbackStarted) return;
-      fallbackStarted = true;
-      setStatus("Connecting your session securely to the Notion embed…");
-      stopRealtimeHandoff = sendSessionViaRealtime(supabase, nonce, handoffSecret, session, (delivered) => {
-        if (!active) return;
-        if (delivered) finishHandoff();
-        else setStatus("XState could not confirm the session handoff. Keep this tab open and reopen sign in from Notion.");
-      });
-    };
-
     let stopWindowHandoff: (() => void) | undefined;
     if (window.opener) {
       setStatus("Signed in. Connecting this session to the Notion embed…");
       stopWindowHandoff = sendSessionToOpener(window.opener, nonce, handoffSecret, session, (delivered) => {
         if (delivered) finishHandoff();
-        else startRealtimeHandoff();
+        else setStatus("Sign-in succeeded, but the Notion embed connection was lost. Return to the embed and reopen sign in.");
       });
     } else {
-      startRealtimeHandoff();
+      setStatus("Sign-in succeeded, but no Notion embed connection is available. Return to the embed and reopen sign in.");
     }
 
     return () => {
       active = false;
       stopWindowHandoff?.();
-      stopRealtimeHandoff?.();
     };
   }, [connectionError, handoffExpiresAt, handoffSecret, loading, session, supabase]);
 

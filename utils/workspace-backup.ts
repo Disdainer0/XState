@@ -14,15 +14,6 @@ export type WorkspaceBackup = {
   preferences: WorkspacePreferences;
 };
 
-export type WorkspaceRecoveryBackup = {
-  id: string;
-  createdAt: string;
-  sourceUserId: string | null;
-  backup: WorkspaceBackup;
-};
-
-const recoveryStorageKey = "xstate-workspace-recovery";
-
 type LegacyWorkspaceBackup = {
   version: 1;
   tasks: WorkspaceTask[];
@@ -202,77 +193,6 @@ export function isCurrentWorkspaceBackup(value: unknown): boolean {
   return isRecord(value) && value.version === 3;
 }
 
-export function readWorkspaceRecoveryBackups(): WorkspaceRecoveryBackup[] {
-  const raw = localStorage.getItem(recoveryStorageKey);
-  if (!raw) return [];
-  const value: unknown = JSON.parse(raw);
-  if (!Array.isArray(value)) throw new Error("The local workspace recovery archive has an invalid format.");
-  return value.map((item) => {
-    if (!isRecord(item) || typeof item.id !== "string" || typeof item.createdAt !== "string" ||
-      (item.sourceUserId !== null && typeof item.sourceUserId !== "string")) {
-      throw new Error("The local workspace recovery archive has an invalid format.");
-    }
-    return {
-      id: item.id,
-      createdAt: item.createdAt,
-      sourceUserId: item.sourceUserId,
-      backup: parseWorkspaceBackup(item.backup),
-    };
-  });
-}
-
-export function archiveWorkspaceBackup(backup: WorkspaceBackup, sourceUserId: string | null) {
-  const archives = readWorkspaceRecoveryBackups();
-  const snapshot = parseWorkspaceBackup(backup);
-  const existing = archives.find((archive) =>
-    archive.sourceUserId === sourceUserId && sameValue(archive.backup, snapshot),
-  );
-  if (existing) return archives;
-
-  const archive = {
-    id: crypto.randomUUID(),
-    createdAt: new Date().toISOString(),
-    sourceUserId,
-    backup: snapshot,
-  };
-  const nextArchives = [...archives, archive];
-  localStorage.setItem(recoveryStorageKey, JSON.stringify(nextArchives));
-  return nextArchives;
-}
-
-export function removeWorkspaceRecoveryBackup(id: string) {
-  const archives = readWorkspaceRecoveryBackups();
-  localStorage.setItem(recoveryStorageKey, JSON.stringify(archives.filter((archive) => archive.id !== id)));
-}
-
-export function hasWorkspaceData(backup: WorkspaceBackup): boolean {
-  return backup.tasks.length > 0 ||
-    backup.completedSessions > 0 ||
-    Object.entries(backup.preferences).some(([key, value]) =>
-      value !== defaultWorkspacePreferences[key as keyof WorkspacePreferences],
-    );
-}
-
-export function mergeWorkspaceBackups(account: WorkspaceBackup, local: WorkspaceBackup): WorkspaceBackup {
-  const tasks = new Map(account.tasks.map((task) => [task.id, task]));
-  for (const task of local.tasks) tasks.set(task.id, task);
-  const preferences = { ...account.preferences };
-  if (local.preferences.greetingName !== defaultWorkspacePreferences.greetingName) preferences.greetingName = local.preferences.greetingName;
-  if (local.preferences.noteHtml !== defaultWorkspacePreferences.noteHtml) preferences.noteHtml = local.preferences.noteHtml;
-  if (local.preferences.activeScene !== defaultWorkspacePreferences.activeScene) preferences.activeScene = local.preferences.activeScene;
-  if (local.preferences.customBackground !== defaultWorkspacePreferences.customBackground) preferences.customBackground = local.preferences.customBackground;
-  if (local.preferences.clock24Hour !== defaultWorkspacePreferences.clock24Hour) preferences.clock24Hour = local.preferences.clock24Hour;
-  if (local.preferences.showGreeting !== defaultWorkspacePreferences.showGreeting) preferences.showGreeting = local.preferences.showGreeting;
-  if (local.preferences.focusMinutes !== defaultWorkspacePreferences.focusMinutes) preferences.focusMinutes = local.preferences.focusMinutes;
-  if (local.preferences.breakMinutes !== defaultWorkspacePreferences.breakMinutes) preferences.breakMinutes = local.preferences.breakMinutes;
-  return {
-    version: 3,
-    tasks: [...tasks.values()],
-    ...mergeSessionCounts([account, local]),
-    preferences,
-  };
-}
-
 function sameValue(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
@@ -308,6 +228,16 @@ export function mergeWorkspaceChanges(
       preferences = { ...preferences, [key]: local.preferences[key] };
     } else if (!sameValue(cloud.preferences[key], local.preferences[key])) {
       hasConflicts = true;
+      if (key === "noteHtml") {
+        const noteVersions = [...new Set([
+          cloud.preferences.noteHtml,
+          local.preferences.noteHtml,
+        ].filter(Boolean))];
+        preferences = {
+          ...preferences,
+          noteHtml: noteVersions.join("<hr>"),
+        };
+      }
     }
   }
 

@@ -58,10 +58,10 @@ export default function PrivacyPage() {
       <p>
         Account and synchronized workspace information is kept while your account remains active.
         You can delete your account from Settings → Account; this removes the account and its
-        synchronized workspace from Supabase. Guest data and browser copies are not automatically
-        erased when an account is deleted. Remove those copies by clearing this site’s browser
-        storage. Some technical logs may be retained by hosting and infrastructure providers for
-        limited periods under their own retention practices.
+        synchronized workspace and this browser’s local account cache. Guest workspace data is
+        stored separately and remains on this device. Some technical logs may be retained by
+        hosting and infrastructure providers for limited periods under their own retention
+        practices.
       </p>
 
       <h2>Your choices</h2>
